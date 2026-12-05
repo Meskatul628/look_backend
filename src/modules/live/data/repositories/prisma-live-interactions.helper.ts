@@ -1,0 +1,247 @@
+import crypto from 'node:crypto';
+import { LiveRoom, PkBattle, PrismaClient } from '@prisma/client';
+import { EconomyConstants } from '@core/constants/economy';
+import { ErrorCodes } from '@core/constants/error-codes';
+import { BadRequestError, ForbiddenError, NotFoundError } from '@core/errors/app-error';
+import { OBJECT_ID_REGEX } from '@core/validators/common.validator';
+import { LiveRoomEntity } from '../../domain/entities/live.entity';
+import { StartPrivateCallRecord } from '../../domain/repositories/live.repository';
+
+export function assertLiveObjectId(id: string, label: string): string {
+  const trimmed = id.trim();
+  if (!OBJECT_ID_REGEX.test(trimmed)) {
+    throw new BadRequestError(`Invalid ${label}`);
+  }
+  return trimmed;
+}
+
+export function mapLiveRoom(
+  room: LiveRoom,
+  options?: {
+    hostName?: string;
+    hostAvatar?: string | null;
+    isFollowing?: boolean;
+    pkBattle?: PkBattle | null;
+  },
+): LiveRoomEntity {
+  return {
+    id: room.id,
+    hostId: room.hostId,
+    hostName: options?.hostName,
+    hostAvatar: options?.hostAvatar ?? null,
+    channelName: room.channelName,
+    title: room.title,
+    mode: room.mode,
+    status: room.status,
+    countryFlag: room.countryFlag,
+    coinsPerMinute: room.coinsPerMinute,
+    viewerCount: room.viewerCount,
+    heartCount: room.heartCount,
+    isPkActive: room.isPkActive,
+    isFollowing: options?.isFollowing,
+    pkBattle: options?.pkBattle
+      ? {
+          id: options.pkBattle.id,
+          hostAId: options.pkBattle.hostAId,
+          hostBId: options.pkBattle.hostBId,
+          hostAPoints: options.pkBattle.hostAPoints,
+          hostBPoints: options.pkBattle.hostBPoints,
+          status: options.pkBattle.status,
+          endsAt: options.pkBattle.endsAt.toISOString(),
+        }
+      : null,
+  };
+}
+
+export async function toggleRoomPkBattle(
+  prisma: PrismaClient,
+  hostId: string,
+  roomId: string,
+  opponentHostId?: string,
+) {
+  const cleanHostId = assertLiveObjectId(hostId, 'hostId');
+  const cleanRoomId = assertLiveObjectId(roomId, 'roomId');
+
+  const room = await prisma.liveRoom.findUnique({ where: { id: cleanRoomId } });
+  if (!room) throw new NotFoundError('Live room not found');
+  if (room.hostId !== cleanHostId) {
+    throw new ForbiddenError('Only the room host can control PK battle');
+  }
+  if (room.status !== 'LIVE') {
+    throw new BadRequestError('Live room is not active');
+  }
+
+  if (room.isPkActive) {
+    if (room.activePkId) {
+      await prisma.pkBattle.update({
+        where: { id: room.activePkId },
+        data: { status: 'ENDED' },
+      });
+    }
+    await prisma.liveRoom.update({
+      where: { id: room.id },
+      data: { isPkActive: false, activePkId: null },
+    });
+    return { isPkActive: false, pkBattle: null };
+  }
+
+  let resolvedOpponentId = opponentHostId?.trim();
+  if (resolvedOpponentId) {
+    assertLiveObjectId(resolvedOpponentId, 'opponentHostId');
+    const opp = await prisma.user.findUnique({
+      where: { id: resolvedOpponentId },
+      select: { id: true },
+    });
+    if (!opp) throw new NotFoundError('Opponent host not found');
+  } else {
+    const candidate = await prisma.user.findFirst({
+      where: { id: { not: cleanHostId } },
+      select: { id: true },
+    });
+    resolvedOpponentId = candidate?.id ?? cleanHostId;
+  }
+
+  const pkBattle = await prisma.pkBattle.create({
+    data: {
+      roomId: room.id,
+      hostAId: cleanHostId,
+      hostBId: resolvedOpponentId,
+      hostAPoints: 0,
+      hostBPoints: 0,
+      status: 'ACTIVE',
+      endsAt: new Date(Date.now() + 5 * 60 * 1000),
+    },
+  });
+
+  await prisma.liveRoom.update({
+    where: { id: room.id },
+    data: { isPkActive: true, activePkId: pkBattle.id },
+  });
+
+  return {
+    isPkActive: true,
+    pkBattle: {
+      id: pkBattle.id,
+      hostAId: pkBattle.hostAId,
+      hostBId: pkBattle.hostBId,
+      hostAPoints: pkBattle.hostAPoints,
+      hostBPoints: pkBattle.hostBPoints,
+      status: pkBattle.status,
+      endsAt: pkBattle.endsAt.toISOString(),
+    },
+  };
+}
+
+export async function requestRoomMultiGuest(prisma: PrismaClient, userId: string, roomId: string) {
+  const cleanUserId = assertLiveObjectId(userId, 'userId');
+  const cleanRoomId = assertLiveObjectId(roomId, 'roomId');
+
+  const room = await prisma.liveRoom.findUnique({ where: { id: cleanRoomId } });
+  if (!room) throw new NotFoundError('Live room not found');
+  if (room.status !== 'LIVE') throw new BadRequestError('Live room has ended');
+
+  const reqRow = await prisma.multiGuestRequest.upsert({
+    where: { roomId_userId: { roomId: cleanRoomId, userId: cleanUserId } },
+    update: { status: 'PENDING', seatIndex: null },
+    create: { roomId: cleanRoomId, userId: cleanUserId, status: 'PENDING' },
+  });
+
+  return {
+    requestId: reqRow.id,
+    status: reqRow.status,
+  };
+}
+
+export async function cancelRoomMultiGuest(prisma: PrismaClient, userId: string, roomId: string) {
+  const cleanUserId = assertLiveObjectId(userId, 'userId');
+  const cleanRoomId = assertLiveObjectId(roomId, 'roomId');
+
+  await prisma.multiGuestRequest.deleteMany({
+    where: { roomId: cleanRoomId, userId: cleanUserId },
+  });
+
+  return { cancelled: true };
+}
+
+export async function startRoomPrivateCall(
+  prisma: PrismaClient,
+  userId: string,
+  roomId: string,
+): Promise<StartPrivateCallRecord> {
+  const cleanUserId = assertLiveObjectId(userId, 'userId');
+  const cleanRoomId = assertLiveObjectId(roomId, 'roomId');
+
+  return prisma.$transaction(async (tx) => {
+    const room = await tx.liveRoom.findUnique({ where: { id: cleanRoomId } });
+    if (!room) throw new NotFoundError('Live room not found');
+    if (room.status !== 'LIVE') throw new BadRequestError('Live room has ended');
+    if (room.hostId === cleanUserId) {
+      throw new BadRequestError('Host cannot start a private call with themselves');
+    }
+
+    const caller = await tx.user.findUnique({
+      where: { id: cleanUserId },
+      include: { wallet: true },
+    });
+    if (!caller) throw new NotFoundError('Caller not found');
+
+    const fee = Math.max(0, room.coinsPerMinute);
+    const currentDiamonds = caller.wallet?.diamonds ?? 0;
+    if (fee > 0 && currentDiamonds < fee) {
+      throw new BadRequestError(
+        `Insufficient diamond balance for ${fee}/min private call`,
+        ErrorCodes.INSUFFICIENT_BALANCE,
+      );
+    }
+
+    let remainingDiamonds = currentDiamonds;
+    const callId = `call_${crypto.randomBytes(6).toString('hex')}`;
+    const callChannelName = `tuki_call_${room.id}_${cleanUserId}`;
+
+    if (fee > 0) {
+      const updatedCaller = await tx.wallet.update({
+        where: { userId: cleanUserId },
+        data: { diamonds: { decrement: fee } },
+      });
+      remainingDiamonds = updatedCaller.diamonds;
+
+      const beansEarned = fee * EconomyConstants.GIFT_DIAMOND_TO_BEAN_RATIO;
+      const updatedHost = await tx.wallet.upsert({
+        where: { userId: room.hostId },
+        update: { beans: { increment: beansEarned } },
+        create: { userId: room.hostId, diamonds: 0, beans: beansEarned },
+      });
+
+      await tx.walletTransaction.createMany({
+        data: [
+          {
+            userId: cleanUserId,
+            currency: 'DIAMONDS',
+            type: 'CALL_SPENT',
+            amount: -fee,
+            balanceAfter: updatedCaller.diamonds,
+            referenceId: callId,
+            note: `Private 1-on-1 call in room ${room.id}`,
+          },
+          {
+            userId: room.hostId,
+            currency: 'BEANS',
+            type: 'CALL_EARNED',
+            amount: beansEarned,
+            balanceAfter: updatedHost.beans,
+            referenceId: callId,
+            note: `Private 1-on-1 call earnings`,
+          },
+        ],
+      });
+    }
+
+    return {
+      room: mapLiveRoom(room),
+      callId,
+      callChannelName,
+      coinsPerMinute: room.coinsPerMinute,
+      remainingDiamonds,
+    };
+  });
+}

@@ -1,0 +1,242 @@
+import crypto from 'node:crypto';
+import { PrismaClient } from '@prisma/client';
+import { ForbiddenError, NotFoundError } from '@core/errors/app-error';
+import { LiveRoomEntity, LiveSenderSummary } from '../../domain/entities/live.entity';
+import { ILiveRepository, StartPrivateCallRecord } from '../../domain/repositories/live.repository';
+import {
+  assertLiveObjectId,
+  cancelRoomMultiGuest,
+  mapLiveRoom,
+  requestRoomMultiGuest,
+  startRoomPrivateCall,
+  toggleRoomPkBattle,
+} from './prisma-live-interactions.helper';
+
+export class PrismaLiveRepository implements ILiveRepository {
+  constructor(protected readonly prisma: PrismaClient) {}
+
+  async listRooms(mode?: 'live' | 'party', page = 1, limit = 20): Promise<LiveRoomEntity[]> {
+    const safePage = Math.max(1, page);
+    const safeLimit = Math.min(50, Math.max(1, limit));
+
+    const rooms = await this.prisma.liveRoom.findMany({
+      where: {
+        status: 'LIVE',
+        ...(mode ? { mode } : {}),
+      },
+      orderBy: [{ viewerCount: 'desc' }, { startedAt: 'desc' }],
+      skip: (safePage - 1) * safeLimit,
+      take: safeLimit,
+    });
+
+    if (rooms.length === 0) return [];
+
+    const hostIds = Array.from(new Set(rooms.map((r) => r.hostId)));
+    const hosts = await this.prisma.user.findMany({
+      where: { id: { in: hostIds } },
+      select: { id: true, name: true, avatarUrl: true },
+    });
+    const hostMap = new Map(hosts.map((h) => [h.id, h]));
+
+    return rooms.map((room) => {
+      const host = hostMap.get(room.hostId);
+      return mapLiveRoom(room, {
+        hostName: host?.name,
+        hostAvatar: host?.avatarUrl ?? null,
+      });
+    });
+  }
+
+  async createRoom(
+    hostId: string,
+    mode: 'live' | 'party',
+    title?: string,
+  ): Promise<LiveRoomEntity> {
+    const cleanHostId = assertLiveObjectId(hostId, 'hostId');
+    const host = await this.prisma.user.findUnique({
+      where: { id: cleanHostId },
+      select: {
+        id: true,
+        name: true,
+        avatarUrl: true,
+        countryFlag: true,
+        callCoinsPerMinute: true,
+      },
+    });
+    if (!host) throw new NotFoundError('Host user not found');
+
+    await this.prisma.liveRoom.updateMany({
+      where: { hostId: cleanHostId, status: 'LIVE' },
+      data: { status: 'ENDED', endedAt: new Date(), isPkActive: false, viewerCount: 0 },
+    });
+
+    const channelName = `tuki_${mode}_${cleanHostId.slice(-6)}_${crypto.randomBytes(3).toString('hex')}`;
+    const room = await this.prisma.liveRoom.create({
+      data: {
+        hostId: cleanHostId,
+        channelName,
+        title: title?.trim() || `${host.name}'s ${mode === 'party' ? 'Party' : 'Live'}`,
+        mode,
+        status: 'LIVE',
+        countryFlag: host.countryFlag,
+        coinsPerMinute: host.callCoinsPerMinute,
+        viewerCount: 1,
+      },
+    });
+
+    return mapLiveRoom(room, {
+      hostName: host.name,
+      hostAvatar: host.avatarUrl,
+    });
+  }
+
+  async joinRoom(userId: string, roomId: string): Promise<LiveRoomEntity> {
+    const cleanUserId = assertLiveObjectId(userId, 'userId');
+    const cleanRoomId = assertLiveObjectId(roomId, 'roomId');
+
+    const existing = await this.prisma.liveRoom.findUnique({ where: { id: cleanRoomId } });
+    if (!existing) throw new NotFoundError('Live room not found');
+    if (existing.status !== 'LIVE') throw new NotFoundError('Live room has ended');
+
+    const updated = await this.prisma.liveRoom.update({
+      where: { id: cleanRoomId },
+      data: { viewerCount: { increment: 1 } },
+    });
+
+    const [host, follow, pkBattle] = await Promise.all([
+      this.prisma.user.findUnique({
+        where: { id: updated.hostId },
+        select: { id: true, name: true, avatarUrl: true },
+      }),
+      this.prisma.userFollow.findFirst({
+        where: { followerId: cleanUserId, followingId: updated.hostId },
+        select: { id: true },
+      }),
+      updated.activePkId
+        ? this.prisma.pkBattle.findUnique({ where: { id: updated.activePkId } })
+        : Promise.resolve(null),
+    ]);
+
+    return mapLiveRoom(updated, {
+      hostName: host?.name,
+      hostAvatar: host?.avatarUrl ?? null,
+      isFollowing: Boolean(follow),
+      pkBattle,
+    });
+  }
+
+  async leaveRoom(userId: string, roomId: string): Promise<{ left: boolean; viewerCount: number }> {
+    assertLiveObjectId(userId, 'userId');
+    const cleanRoomId = assertLiveObjectId(roomId, 'roomId');
+
+    const existing = await this.prisma.liveRoom.findUnique({ where: { id: cleanRoomId } });
+    if (!existing) throw new NotFoundError('Live room not found');
+
+    const nextViewerCount = Math.max(0, existing.viewerCount - 1);
+    await this.prisma.liveRoom.update({
+      where: { id: cleanRoomId },
+      data: { viewerCount: nextViewerCount },
+    });
+
+    return { left: true, viewerCount: nextViewerCount };
+  }
+
+  async endRoom(hostId: string, roomId: string): Promise<{ ended: boolean }> {
+    const cleanHostId = assertLiveObjectId(hostId, 'hostId');
+    const cleanRoomId = assertLiveObjectId(roomId, 'roomId');
+
+    const room = await this.prisma.liveRoom.findUnique({ where: { id: cleanRoomId } });
+    if (!room) throw new NotFoundError('Live room not found');
+    if (room.hostId !== cleanHostId) {
+      throw new ForbiddenError('Only the host can end this live room');
+    }
+
+    if (room.activePkId) {
+      await this.prisma.pkBattle.update({
+        where: { id: room.activePkId },
+        data: { status: 'ENDED' },
+      });
+    }
+
+    await this.prisma.liveRoom.update({
+      where: { id: cleanRoomId },
+      data: {
+        status: 'ENDED',
+        endedAt: new Date(),
+        isPkActive: false,
+        activePkId: null,
+        viewerCount: 0,
+      },
+    });
+
+    return { ended: true };
+  }
+
+  async getRoomById(roomId: string): Promise<LiveRoomEntity> {
+    const cleanRoomId = assertLiveObjectId(roomId, 'roomId');
+    const room = await this.prisma.liveRoom.findUnique({ where: { id: cleanRoomId } });
+    if (!room) throw new NotFoundError('Live room not found');
+
+    const host = await this.prisma.user.findUnique({
+      where: { id: room.hostId },
+      select: { name: true, avatarUrl: true },
+    });
+
+    return mapLiveRoom(room, {
+      hostName: host?.name,
+      hostAvatar: host?.avatarUrl ?? null,
+    });
+  }
+
+  async togglePk(
+    hostId: string,
+    roomId: string,
+    opponentHostId?: string,
+  ): Promise<{ isPkActive: boolean; pkBattle: LiveRoomEntity['pkBattle'] }> {
+    return toggleRoomPkBattle(this.prisma, hostId, roomId, opponentHostId);
+  }
+
+  async requestMultiGuest(
+    userId: string,
+    roomId: string,
+  ): Promise<{ requestId: string; status: string }> {
+    return requestRoomMultiGuest(this.prisma, userId, roomId);
+  }
+
+  async cancelMultiGuest(userId: string, roomId: string): Promise<{ cancelled: boolean }> {
+    return cancelRoomMultiGuest(this.prisma, userId, roomId);
+  }
+
+  async startPrivateCall(userId: string, roomId: string): Promise<StartPrivateCallRecord> {
+    return startRoomPrivateCall(this.prisma, userId, roomId);
+  }
+
+  async incrementHearts(roomId: string, count = 1): Promise<{ totalHearts: number }> {
+    const cleanRoomId = assertLiveObjectId(roomId, 'roomId');
+    const safeCount = Math.min(50, Math.max(1, count));
+    const room = await this.prisma.liveRoom.findUnique({ where: { id: cleanRoomId } });
+    if (!room) throw new NotFoundError('Live room not found');
+
+    const updated = await this.prisma.liveRoom.update({
+      where: { id: cleanRoomId },
+      data: { heartCount: { increment: safeCount } },
+      select: { heartCount: true },
+    });
+    return { totalHearts: updated.heartCount };
+  }
+
+  async getSenderSummary(userId: string): Promise<LiveSenderSummary> {
+    const cleanUserId = assertLiveObjectId(userId, 'userId');
+    const user = await this.prisma.user.findUnique({
+      where: { id: cleanUserId },
+      select: { id: true, name: true, level: true, vipTier: true },
+    });
+    if (!user) throw new NotFoundError('User not found');
+    return {
+      userId: user.id,
+      userName: user.name,
+      userLevel: user.level,
+      isVip: user.vipTier !== 'NONE',
+    };
+  }
+}

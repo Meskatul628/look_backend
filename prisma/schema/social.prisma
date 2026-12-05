@@ -1,0 +1,32 @@
+model UserFollow {
+  id          String   @id @default(auto()) @map("_id") @db.ObjectId
+  followerId  String   @db.ObjectId
+  followingId String   @db.ObjectId
+  createdAt   DateTime @default(now())
+
+  @@unique([followerId, followingId])
+  @@index([followerId])
+  @@index([followingId])
+}
+
+model UserBlock {
+  id            String   @id @default(auto()) @map("_id") @db.ObjectId
+  blockerId     String   @db.ObjectId
+  blockedUserId String   @db.ObjectId
+  createdAt     DateTime @default(now())
+
+  @@unique([blockerId, blockedUserId])
+  @@index([blockerId])
+}
+
+model UserReport {
+  id             String   @id @default(auto()) @map("_id") @db.ObjectId
+  reporterId     String   @db.ObjectId
+  reportedUserId String   @db.ObjectId
+  reason         String
+  details        String?
+  status         String   @default("OPEN")
+  createdAt      DateTime @default(now())
+
+  @@index([reportedUserId])
+}

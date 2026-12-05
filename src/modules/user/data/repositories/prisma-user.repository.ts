@@ -1,0 +1,268 @@
+import { PrismaClient } from '@prisma/client';
+import { BadRequestError, NotFoundError } from '@core/errors/app-error';
+import { IStorageProvider } from '@core/interfaces/storage-provider';
+import { logger } from '@core/logger/logger';
+import { hashPassword, verifyPassword } from '@core/utils/crypto';
+import { parseAdultDob } from '@core/utils/date';
+import {
+  BlockedUserEntity,
+  FollowUserListItem,
+  UpdateProfileInput,
+  UserProfileEntity,
+} from '../../domain/entities/user.entity';
+import { IUserRepository } from '../../domain/repositories/user.repository';
+import { assertUserObjectId, PrismaUserSocialHelper } from './prisma-user-social.helper';
+
+export class PrismaUserRepository implements IUserRepository {
+  private readonly social: PrismaUserSocialHelper;
+
+  constructor(
+    protected readonly prisma: PrismaClient,
+    protected readonly storage: IStorageProvider,
+  ) {
+    this.social = new PrismaUserSocialHelper(prisma);
+  }
+
+  private toProfileEntity(user: {
+    id: string;
+    displayId: string;
+    name: string;
+    username: string;
+    avatarUrl: string | null;
+    coverUrl: string | null;
+    bio: string;
+    phone: string | null;
+    gender: string | null;
+    dateOfBirth: Date | null;
+    country: string;
+    countryFlag: string;
+    level: number;
+    isVip: boolean;
+    vipTier: string | null;
+    followersCount: number;
+    followingCount: number;
+    likesCount: number;
+    referralCode: string;
+    wallet: { diamonds: number; beans: number } | null;
+  }): UserProfileEntity {
+    return {
+      id: user.id,
+      displayId: user.displayId,
+      name: user.name,
+      username: user.username,
+      avatarUrl: user.avatarUrl,
+      coverUrl: user.coverUrl,
+      bio: user.bio,
+      phone: user.phone,
+      gender: user.gender,
+      dateOfBirth: user.dateOfBirth ? user.dateOfBirth.toISOString() : null,
+      country: user.country,
+      countryFlag: user.countryFlag,
+      level: user.level,
+      isVip: user.isVip,
+      vipTier: user.vipTier,
+      followersCount: user.followersCount,
+      followingCount: user.followingCount,
+      likesCount: user.likesCount,
+      referralCode: user.referralCode,
+      diamonds: user.wallet?.diamonds ?? 0,
+      beans: user.wallet?.beans ?? 0,
+    };
+  }
+
+  async getMyProfile(userId: string): Promise<UserProfileEntity> {
+    assertUserObjectId(userId, 'userId');
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      include: { wallet: { select: { diamonds: true, beans: true } } },
+    });
+    if (!user) throw new NotFoundError('User not found');
+    return this.toProfileEntity(user);
+  }
+
+  async updateMyProfile(userId: string, input: UpdateProfileInput): Promise<UserProfileEntity> {
+    assertUserObjectId(userId, 'userId');
+    const existing = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { id: true, avatarUrl: true, coverUrl: true },
+    });
+    if (!existing) throw new NotFoundError('User not found');
+
+    let nextAvatarUrl = input.avatarUrl;
+    if (input.avatarFile) {
+      const saved = await this.storage.saveFile({
+        buffer: input.avatarFile.buffer,
+        originalName: input.avatarFile.originalName,
+        mimeType: input.avatarFile.mimeType,
+        folder: 'avatars',
+      });
+      nextAvatarUrl = saved.url;
+    }
+
+    let nextCoverUrl = input.coverUrl;
+    if (input.coverFile) {
+      const saved = await this.storage.saveFile({
+        buffer: input.coverFile.buffer,
+        originalName: input.coverFile.originalName,
+        mimeType: input.coverFile.mimeType,
+        folder: 'covers',
+      });
+      nextCoverUrl = saved.url;
+    }
+
+    const parsedDob =
+      input.dateOfBirth && input.dateOfBirth.trim().length > 0
+        ? parseAdultDob(input.dateOfBirth)
+        : undefined;
+
+    const updated = await this.prisma.user.update({
+      where: { id: userId },
+      data: {
+        ...(input.name !== undefined ? { name: input.name.trim() } : {}),
+        ...(input.bio !== undefined ? { bio: input.bio.trim() } : {}),
+        ...(input.phone !== undefined ? { phone: input.phone.trim() || null } : {}),
+        ...(parsedDob !== undefined ? { dateOfBirth: parsedDob } : {}),
+        ...(input.country !== undefined && input.country.trim()
+          ? { country: input.country.trim() }
+          : {}),
+        ...(input.countryFlag !== undefined && input.countryFlag.trim()
+          ? { countryFlag: input.countryFlag.trim() }
+          : {}),
+        ...(nextAvatarUrl !== undefined ? { avatarUrl: nextAvatarUrl } : {}),
+        ...(nextCoverUrl !== undefined ? { coverUrl: nextCoverUrl } : {}),
+      },
+      include: { wallet: { select: { diamonds: true, beans: true } } },
+    });
+
+    if (nextAvatarUrl && existing.avatarUrl && existing.avatarUrl !== nextAvatarUrl) {
+      void this.storage.deleteFile(existing.avatarUrl).catch((err) => {
+        logger.warn({ err, userId }, 'Failed to remove old avatar image');
+      });
+    }
+    if (nextCoverUrl && existing.coverUrl && existing.coverUrl !== nextCoverUrl) {
+      void this.storage.deleteFile(existing.coverUrl).catch((err) => {
+        logger.warn({ err, userId }, 'Failed to remove old cover image');
+      });
+    }
+
+    return this.toProfileEntity(updated);
+  }
+
+  async getPublicProfile(
+    viewerId: string,
+    targetUserId: string,
+  ): Promise<UserProfileEntity & { isFollowing: boolean; postsCount: number }> {
+    assertUserObjectId(viewerId, 'viewerId');
+    const resolvedTargetId =
+      targetUserId === 'me' ? viewerId : assertUserObjectId(targetUserId, 'targetUserId');
+
+    const [user, follow, postsCount] = await Promise.all([
+      this.prisma.user.findUnique({
+        where: { id: resolvedTargetId },
+        include: { wallet: { select: { diamonds: true, beans: true } } },
+      }),
+      viewerId === resolvedTargetId
+        ? Promise.resolve(null)
+        : this.prisma.userFollow.findUnique({
+            where: {
+              followerId_followingId: {
+                followerId: viewerId,
+                followingId: resolvedTargetId,
+              },
+            },
+          }),
+      this.prisma.mediaPost.count({ where: { authorId: resolvedTargetId } }),
+    ]);
+
+    if (!user) throw new NotFoundError('User not found');
+
+    return {
+      ...this.toProfileEntity(user),
+      isFollowing: Boolean(follow),
+      postsCount,
+    };
+  }
+
+  toggleFollow(
+    followerId: string,
+    targetUserId: string,
+  ): Promise<{ isFollowing: boolean; followersCount: number; followingCount: number }> {
+    return this.social.toggleFollow(followerId, targetUserId);
+  }
+
+  getFollowing(
+    viewerId: string,
+    targetUserId: string,
+    search = '',
+    page = 1,
+    limit = 20,
+  ): Promise<FollowUserListItem[]> {
+    return this.social.listFollowGraph('following', viewerId, targetUserId, search, page, limit);
+  }
+
+  getFollowers(
+    viewerId: string,
+    targetUserId: string,
+    search = '',
+    page = 1,
+    limit = 20,
+  ): Promise<FollowUserListItem[]> {
+    return this.social.listFollowGraph('followers', viewerId, targetUserId, search, page, limit);
+  }
+
+  async changePassword(
+    userId: string,
+    currentPassword: string,
+    newPassword: string,
+  ): Promise<{ updated: boolean }> {
+    assertUserObjectId(userId, 'userId');
+    const user = await this.prisma.user.findUnique({ where: { id: userId } });
+    if (!user) throw new NotFoundError('User not found');
+    if (!user.passwordHash) {
+      throw new BadRequestError('Password login is not configured for this account.');
+    }
+
+    const isMatch = await verifyPassword(currentPassword, user.passwordHash);
+    if (!isMatch) {
+      throw new BadRequestError('Current password is incorrect.');
+    }
+
+    const nextHash = await hashPassword(newPassword);
+    await this.prisma.$transaction([
+      this.prisma.user.update({
+        where: { id: userId },
+        data: { passwordHash: nextHash },
+      }),
+      this.prisma.refreshToken.updateMany({
+        where: {
+          userId,
+          OR: [{ revokedAt: null }, { revokedAt: { isSet: false } }],
+        },
+        data: { revokedAt: new Date() },
+      }),
+    ]);
+
+    return { updated: true };
+  }
+
+  getBlockedUsers(userId: string): Promise<BlockedUserEntity[]> {
+    return this.social.getBlockedUsers(userId);
+  }
+
+  blockUser(blockerId: string, targetUserId: string): Promise<{ blocked: boolean }> {
+    return this.social.blockUser(blockerId, targetUserId);
+  }
+
+  unblockUser(blockerId: string, targetUserId: string): Promise<{ unblocked: boolean }> {
+    return this.social.unblockUser(blockerId, targetUserId);
+  }
+
+  reportUser(
+    reporterId: string,
+    targetUserId: string,
+    reason: string,
+    details?: string,
+  ): Promise<{ reportId: string; status: string }> {
+    return this.social.reportUser(reporterId, targetUserId, reason, details);
+  }
+}

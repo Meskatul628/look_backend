@@ -1,0 +1,53 @@
+model Conversation {
+  id                  String   @id @default(auto()) @map("_id") @db.ObjectId
+  participantIds      String[] @db.ObjectId
+  lastMessage         String   @default("")
+  lastMessageSenderId String?  @db.ObjectId
+  lastMessageAt       DateTime @default(now())
+  createdAt           DateTime @default(now())
+
+  @@index([participantIds])
+  @@index([lastMessageAt])
+}
+
+model ChatMessage {
+  id               String    @id @default(auto()) @map("_id") @db.ObjectId
+  conversationId   String    @db.ObjectId
+  senderId         String    @db.ObjectId
+  type             String    @default("TEXT")
+  text             String
+  giftPayload      Json?
+  replyToMessageId String?   @db.ObjectId
+  replyTo          Json?
+  isRead           Boolean   @default(false)
+  deliveredAt      DateTime?
+  readAt           DateTime?
+  createdAt        DateTime  @default(now())
+
+  @@index([conversationId, createdAt])
+  @@index([conversationId, senderId, isRead])
+}
+
+model Offer {
+  id          String   @id @default(auto()) @map("_id") @db.ObjectId
+  title       String   @unique
+  description String
+  tag         String
+  rewardText  String
+  validUntil  String
+  accentColor String   @default("#FF1F6D")
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+}
+
+model UserOffer {
+  id        String    @id @default(auto()) @map("_id") @db.ObjectId
+  userId    String    @db.ObjectId
+  offerId   String    @db.ObjectId
+  isNew     Boolean   @default(true)
+  isClaimed Boolean   @default(false)
+  claimedAt DateTime?
+
+  @@unique([userId, offerId])
+  @@index([userId, isNew])
+}

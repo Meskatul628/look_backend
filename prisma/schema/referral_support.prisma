@@ -1,0 +1,21 @@
+model ReferralLog {
+  id             String   @id @default(auto()) @map("_id") @db.ObjectId
+  referrerId     String   @db.ObjectId
+  referredUserId String   @unique @db.ObjectId
+  bonusDiamonds  Int      @default(500)
+  createdAt      DateTime @default(now())
+
+  @@index([referrerId])
+}
+
+model SupportTicket {
+  id        String   @id @default(auto()) @map("_id") @db.ObjectId
+  userId    String   @db.ObjectId
+  email     String
+  subject   String
+  message   String
+  status    String   @default("OPEN")
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+}

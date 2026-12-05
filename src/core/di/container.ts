@@ -1,0 +1,220 @@
+import Redis from 'ioredis';
+import { PrismaClient } from '@prisma/client';
+import { PrismaAuthRepository } from '@modules/auth/data/repositories/prisma-auth.repository';
+import { AuthService } from '@modules/auth/domain/services/auth.service';
+import { AuthController } from '@modules/auth/presentation/controllers/auth.controller';
+import { PrismaDiscoverRepository } from '@modules/discover/data/repositories/prisma-discover.repository';
+import { DiscoverService } from '@modules/discover/domain/services/discover.service';
+import { DiscoverController } from '@modules/discover/presentation/controllers/discover.controller';
+import { PrismaInvitationRepository } from '@modules/invitation/data/repositories/prisma-invitation.repository';
+import { InvitationService } from '@modules/invitation/domain/services/invitation.service';
+import { InvitationController } from '@modules/invitation/presentation/controllers/invitation.controller';
+import { PrismaLiveRepository } from '@modules/live/data/repositories/prisma-live.repository';
+import { LiveService } from '@modules/live/domain/services/live.service';
+import { LiveController } from '@modules/live/presentation/controllers/live.controller';
+import { PrismaMediaRepository } from '@modules/media/data/repositories/prisma-media.repository';
+import { MediaService } from '@modules/media/domain/services/media.service';
+import { MediaController } from '@modules/media/presentation/controllers/media.controller';
+import { PrismaMessageRepository } from '@modules/message/data/repositories/prisma-message.repository';
+import { MessageService } from '@modules/message/domain/services/message.service';
+import { MessageController } from '@modules/message/presentation/controllers/message.controller';
+import { PrismaRankingRepository } from '@modules/ranking/data/repositories/prisma-ranking.repository';
+import { RankingService } from '@modules/ranking/domain/services/ranking.service';
+import { RankingController } from '@modules/ranking/presentation/controllers/ranking.controller';
+import { PrismaResellerRepository } from '@modules/reseller/data/repositories/prisma-reseller.repository';
+import { ResellerService } from '@modules/reseller/domain/services/reseller.service';
+import { ResellerController } from '@modules/reseller/presentation/controllers/reseller.controller';
+import { PrismaSupportRepository } from '@modules/support/data/repositories/prisma-support.repository';
+import { SupportService } from '@modules/support/domain/services/support.service';
+import { SupportController } from '@modules/support/presentation/controllers/support.controller';
+import { PrismaUserRepository } from '@modules/user/data/repositories/prisma-user.repository';
+import { UserService } from '@modules/user/domain/services/user.service';
+import { UserController } from '@modules/user/presentation/controllers/user.controller';
+import { PrismaWalletRepository } from '@modules/wallet/data/repositories/prisma-wallet.repository';
+import { WalletService } from '@modules/wallet/domain/services/wallet.service';
+import { WalletController } from '@modules/wallet/presentation/controllers/wallet.controller';
+import { env } from '../config/env';
+import {
+  checkDatabaseHealth as defaultCheckDatabaseHealth,
+  prisma as defaultPrisma,
+} from '../database/prisma';
+import { PrismaPresenceStore } from '../database/prisma-presence.store';
+import { IGoogleTokenVerifier } from '../interfaces/google-token-verifier';
+import { IJobQueue } from '../interfaces/job-queue';
+import { ILiveTokenProvider } from '../interfaces/live-token-provider';
+import { IOtpSender } from '../interfaces/otp-sender';
+import { IPresenceStore } from '../interfaces/presence-tracker';
+import { IStorageProvider } from '../interfaces/storage-provider';
+import { IErrorTracker, createErrorTracker } from '../observability/error-tracker';
+import { AgoraLiveTokenProvider } from '../providers/agora-token.provider';
+import { ConsoleOtpProvider } from '../providers/console-otp.provider';
+import { GoogleTokenInfoProvider } from '../providers/google-token.provider';
+import { LocalStorageProvider } from '../providers/local-storage.provider';
+import { MockLiveTokenProvider } from '../providers/mock-token.provider';
+import { QueuedOtpSender } from '../providers/queued-otp.sender';
+import { S3StorageProvider } from '../providers/s3-storage.provider';
+import { SmtpOtpProvider } from '../providers/smtp-otp.provider';
+import { BullMqJobQueue, InlineJobQueue } from '../queue/bullmq-queue.service';
+import { createRedisClient } from '../redis/redis-client';
+import { RedisPresenceStore } from '../redis/redis-presence.store';
+import { SocketLiveHandlers, SocketMessageHandlers } from '../socket/socket-server';
+import {
+  InMemoryPresenceTracker,
+  SocketRealtimePublisher,
+} from '../socket/socket-realtime.adapter';
+
+export interface AppContainer {
+  liveTokenProvider: ILiveTokenProvider;
+  otpSender: IOtpSender;
+  storageProvider: IStorageProvider;
+  realtimePublisher: SocketRealtimePublisher;
+  presenceTracker: InMemoryPresenceTracker;
+  presenceStore: IPresenceStore;
+  jobQueue: IJobQueue;
+  errorTracker: IErrorTracker;
+  socketHandlers: SocketMessageHandlers;
+  liveHandlers: SocketLiveHandlers;
+  checkDatabaseHealth: () => Promise<boolean>;
+  close: () => Promise<void>;
+  controllers: {
+    auth: AuthController;
+    user: UserController;
+    discover: DiscoverController;
+    live: LiveController;
+    wallet: WalletController;
+    media: MediaController;
+    message: MessageController;
+    ranking: RankingController;
+    invitation: InvitationController;
+    reseller: ResellerController;
+    support: SupportController;
+  };
+}
+
+export interface ContainerOverrides {
+  prisma?: PrismaClient;
+  redisClient?: Redis | null;
+  liveTokenProvider?: ILiveTokenProvider;
+  otpSender?: IOtpSender;
+  googleVerifier?: IGoogleTokenVerifier;
+  storageProvider?: IStorageProvider;
+  realtimePublisher?: SocketRealtimePublisher;
+  presenceTracker?: InMemoryPresenceTracker;
+  presenceStore?: IPresenceStore;
+  jobQueue?: IJobQueue;
+  errorTracker?: IErrorTracker;
+  checkDatabaseHealth?: () => Promise<boolean>;
+}
+
+export function createContainer(overrides: ContainerOverrides = {}): AppContainer {
+  const db = overrides.prisma ?? defaultPrisma;
+
+  const shouldUseRedis = Boolean(env.REDIS_URL.trim()) && env.NODE_ENV !== 'test';
+  const redisClient: Redis | null =
+    overrides.redisClient !== undefined
+      ? overrides.redisClient
+      : shouldUseRedis
+        ? createRedisClient(env.REDIS_URL, 'container')
+        : null;
+
+  const liveTokenProvider: ILiveTokenProvider =
+    overrides.liveTokenProvider ??
+    (env.LIVE_PROVIDER === 'agora' ? new AgoraLiveTokenProvider() : new MockLiveTokenProvider());
+
+  const baseOtpSender: IOtpSender =
+    overrides.otpSender ??
+    (env.OTP_PROVIDER === 'smtp' && env.EMAIL_USER && env.EMAIL_PASS
+      ? new SmtpOtpProvider()
+      : new ConsoleOtpProvider());
+
+  const storageProvider: IStorageProvider =
+    overrides.storageProvider ??
+    (env.STORAGE_PROVIDER === 's3' ? new S3StorageProvider() : new LocalStorageProvider());
+
+  const realtimePublisher = overrides.realtimePublisher ?? new SocketRealtimePublisher();
+  const presenceTracker = overrides.presenceTracker ?? new InMemoryPresenceTracker();
+  const dbPresenceStore = new PrismaPresenceStore(db);
+  const presenceStore =
+    overrides.presenceStore ??
+    (redisClient ? new RedisPresenceStore(redisClient, dbPresenceStore) : dbPresenceStore);
+
+  const jobQueue: IJobQueue =
+    overrides.jobQueue ??
+    (redisClient
+      ? new BullMqJobQueue(redisClient, baseOtpSender, realtimePublisher)
+      : new InlineJobQueue(baseOtpSender, realtimePublisher));
+
+  const otpSender: IOtpSender =
+    !overrides.otpSender && redisClient ? new QueuedOtpSender(jobQueue) : baseOtpSender;
+
+  const errorTracker: IErrorTracker = overrides.errorTracker ?? createErrorTracker();
+
+  const googleVerifier = overrides.googleVerifier ?? new GoogleTokenInfoProvider();
+
+  const authRepo = new PrismaAuthRepository(db, otpSender, undefined, googleVerifier);
+  const userRepo = new PrismaUserRepository(db, storageProvider);
+  const discoverRepo = new PrismaDiscoverRepository(db);
+  const liveRepo = new PrismaLiveRepository(db);
+  const liveService = new LiveService(liveRepo, liveTokenProvider, realtimePublisher);
+  const walletRepo = new PrismaWalletRepository(db, realtimePublisher);
+  const mediaRepo = new PrismaMediaRepository(db, storageProvider);
+  const messageRepo = new PrismaMessageRepository(db, realtimePublisher, presenceTracker);
+  const messageService = new MessageService(messageRepo);
+  const rankingRepo = new PrismaRankingRepository(db);
+  const invitationRepo = new PrismaInvitationRepository(db);
+  const resellerRepo = new PrismaResellerRepository(db, storageProvider);
+  const supportRepo = new PrismaSupportRepository(db);
+
+  const socketHandlers: SocketMessageHandlers = {
+    sendMessage: (userId, peerId, text, options) =>
+      messageService.sendMessage(userId, peerId, text, options),
+    markConversationRead: (userId, conversationId) =>
+      messageService.markConversationRead(userId, conversationId),
+    markPeerMessagesRead: (userId, peerId) => messageService.markPeerMessagesRead(userId, peerId),
+    markPendingMessagesDelivered: (recipientId) =>
+      messageService.markPendingMessagesDelivered(recipientId),
+  };
+
+  const liveHandlers: SocketLiveHandlers = {
+    joinRoom: async (userId, roomId) => {
+      const joined = await liveService.joinRoom(userId, roomId);
+      return { viewerCount: joined.room.viewerCount };
+    },
+    leaveRoom: (userId, roomId) => liveService.leaveRoom(userId, roomId),
+    incrementHearts: (roomId, count) => liveService.incrementHearts(roomId, count),
+    getSenderSummary: (userId) => liveService.getSenderSummary(userId),
+  };
+
+  return {
+    liveTokenProvider,
+    otpSender,
+    storageProvider,
+    realtimePublisher,
+    presenceTracker,
+    presenceStore,
+    jobQueue,
+    errorTracker,
+    socketHandlers,
+    liveHandlers,
+    checkDatabaseHealth: overrides.checkDatabaseHealth ?? defaultCheckDatabaseHealth,
+    close: async () => {
+      await jobQueue.close();
+      if (redisClient && overrides.redisClient === undefined) {
+        await redisClient.quit().catch(() => undefined);
+      }
+    },
+    controllers: {
+      auth: new AuthController(new AuthService(authRepo)),
+      user: new UserController(new UserService(userRepo)),
+      discover: new DiscoverController(new DiscoverService(discoverRepo)),
+      live: new LiveController(liveService),
+      wallet: new WalletController(new WalletService(walletRepo)),
+      media: new MediaController(new MediaService(mediaRepo)),
+      message: new MessageController(messageService),
+      ranking: new RankingController(new RankingService(rankingRepo)),
+      invitation: new InvitationController(new InvitationService(invitationRepo)),
+      reseller: new ResellerController(new ResellerService(resellerRepo)),
+      support: new SupportController(new SupportService(supportRepo)),
+    },
+  };
+}

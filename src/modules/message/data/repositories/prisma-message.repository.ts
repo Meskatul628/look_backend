@@ -1,0 +1,241 @@
+import { Prisma, PrismaClient } from '@prisma/client';
+import { NotFoundError } from '@core/errors/app-error';
+import { IPresenceTracker } from '@core/interfaces/presence-tracker';
+import { IRealtimePublisher } from '@core/interfaces/realtime-publisher';
+import {
+  ChatMessageEntity,
+  ConversationMessagesEntity,
+  ConversationSummaryEntity,
+  MarkConversationReadResult,
+  MessagePeerEntity,
+  OfferEntity,
+  SendMessageOptions,
+} from '../../domain/entities/message.entity';
+import { IMessageRepository } from '../../domain/repositories/message.repository';
+import {
+  assertObjectId,
+  PEER_SELECT,
+  toChatMessageEntity,
+  toPeerEntity,
+} from '../mappers/message.mapper';
+import { PrismaMessageDeliveryHelper } from './prisma-message-delivery.helper';
+import { PrismaOfferHelper } from './prisma-offer.helper';
+
+export class PrismaMessageRepository implements IMessageRepository {
+  private readonly offers: PrismaOfferHelper;
+  private readonly delivery: PrismaMessageDeliveryHelper;
+
+  constructor(
+    protected readonly prisma: PrismaClient,
+    protected readonly realtime: IRealtimePublisher,
+    protected readonly presence: IPresenceTracker,
+  ) {
+    this.offers = new PrismaOfferHelper(prisma);
+    this.delivery = new PrismaMessageDeliveryHelper(prisma, realtime, presence);
+  }
+
+  async listConversations(userId: string): Promise<ConversationSummaryEntity[]> {
+    assertObjectId(userId, 'userId');
+
+    const conversations = await this.prisma.conversation.findMany({
+      where: { participantIds: { has: userId } },
+      orderBy: { lastMessageAt: 'desc' },
+      take: 100,
+    });
+    if (conversations.length === 0) return [];
+
+    const peerIds = Array.from(
+      new Set(
+        conversations
+          .map((c) => c.participantIds.find((id) => id !== userId))
+          .filter((id): id is string => Boolean(id)),
+      ),
+    );
+    const convIds = conversations.map((c) => c.id);
+
+    const [peers, unreadMessages, latestOutgoingMessages] = await Promise.all([
+      this.prisma.user.findMany({ where: { id: { in: peerIds } }, select: PEER_SELECT }),
+      this.prisma.chatMessage.findMany({
+        where: { conversationId: { in: convIds }, senderId: { not: userId }, isRead: false },
+        select: { conversationId: true },
+      }),
+      this.prisma.chatMessage.findMany({
+        where: { conversationId: { in: convIds }, senderId: userId },
+        orderBy: { createdAt: 'desc' },
+        select: { conversationId: true, isRead: true, deliveredAt: true },
+      }),
+    ]);
+
+    const peerMap = new Map(peers.map((p) => [p.id, p]));
+    const unreadCountMap = new Map<string, number>();
+    for (const msg of unreadMessages) {
+      unreadCountMap.set(msg.conversationId, (unreadCountMap.get(msg.conversationId) ?? 0) + 1);
+    }
+
+    const latestOutgoingMap = new Map<string, { isRead: boolean; deliveredAt: Date | null }>();
+    for (const msg of latestOutgoingMessages) {
+      if (!latestOutgoingMap.has(msg.conversationId)) {
+        latestOutgoingMap.set(msg.conversationId, {
+          isRead: msg.isRead,
+          deliveredAt: msg.deliveredAt,
+        });
+      }
+    }
+
+    const results: ConversationSummaryEntity[] = [];
+    for (const conv of conversations) {
+      const peerId = conv.participantIds.find((id) => id !== userId);
+      if (!peerId) continue;
+      const peer = peerMap.get(peerId);
+      if (!peer) continue;
+
+      const lastOutgoing = latestOutgoingMap.get(conv.id);
+      const isLastMine = conv.lastMessageSenderId === userId;
+
+      results.push({
+        conversationId: conv.id,
+        peer: toPeerEntity(peer, this.presence.isUserOnline(peer.id)),
+        lastMessage: conv.lastMessage,
+        lastMessageSenderId: conv.lastMessageSenderId ?? null,
+        lastMessageIsRead: isLastMine ? Boolean(lastOutgoing?.isRead) : true,
+        lastMessageDeliveredAt:
+          isLastMine && lastOutgoing?.deliveredAt ? lastOutgoing.deliveredAt.toISOString() : null,
+        lastMessageAt: conv.lastMessageAt.toISOString(),
+        unreadCount: unreadCountMap.get(conv.id) ?? 0,
+      });
+    }
+
+    return results;
+  }
+
+  async listContacts(userId: string, query?: string, limit = 30): Promise<MessagePeerEntity[]> {
+    assertObjectId(userId, 'userId');
+    const safeLimit = Math.min(Math.max(limit, 1), 50);
+
+    const blocks = await this.prisma.userBlock.findMany({
+      where: { OR: [{ blockerId: userId }, { blockedUserId: userId }] },
+      select: { blockerId: true, blockedUserId: true },
+    });
+
+    const excludedIds = new Set<string>([userId]);
+    for (const b of blocks) {
+      excludedIds.add(b.blockerId);
+      excludedIds.add(b.blockedUserId);
+    }
+
+    const search = query?.trim();
+    const where: Prisma.UserWhereInput = {
+      id: { notIn: Array.from(excludedIds) },
+      isVerified: true,
+      ...(search
+        ? {
+            OR: [
+              { name: { contains: search, mode: 'insensitive' } },
+              { username: { contains: search, mode: 'insensitive' } },
+              { displayId: { contains: search, mode: 'insensitive' } },
+            ],
+          }
+        : {}),
+    };
+
+    const users = await this.prisma.user.findMany({
+      where,
+      orderBy: [{ isOnline: 'desc' }, { lastSeenAt: 'desc' }, { createdAt: 'desc' }],
+      take: safeLimit,
+      select: PEER_SELECT,
+    });
+
+    return users.map((u) => toPeerEntity(u, this.presence.isUserOnline(u.id)));
+  }
+
+  async getMessages(
+    userId: string,
+    peerId: string,
+    page = 1,
+    limit = 50,
+  ): Promise<ConversationMessagesEntity> {
+    assertObjectId(userId, 'userId');
+    assertObjectId(peerId, 'peerId');
+
+    const peer = await this.prisma.user.findUnique({ where: { id: peerId }, select: PEER_SELECT });
+    if (!peer) throw new NotFoundError('User not found');
+
+    const conversation = await this.prisma.conversation.findFirst({
+      where: { AND: [{ participantIds: { has: userId } }, { participantIds: { has: peerId } }] },
+    });
+    if (!conversation) {
+      return {
+        conversationId: '',
+        peer: toPeerEntity(peer, this.presence.isUserOnline(peer.id)),
+        messages: [],
+        hasMore: false,
+      };
+    }
+
+    const safePage = Math.max(page, 1);
+    const safeLimit = Math.min(Math.max(limit, 1), 100);
+    const rawMessages = await this.prisma.chatMessage.findMany({
+      where: { conversationId: conversation.id },
+      orderBy: { createdAt: 'desc' },
+      skip: (safePage - 1) * safeLimit,
+      take: safeLimit + 1,
+    });
+
+    const hasMore = rawMessages.length > safeLimit;
+    const sliced = hasMore ? rawMessages.slice(0, safeLimit) : rawMessages;
+    sliced.reverse();
+
+    return {
+      conversationId: conversation.id,
+      peer: toPeerEntity(peer, this.presence.isUserOnline(peer.id)),
+      messages: sliced.map((m) => toChatMessageEntity(m, m.senderId === userId ? peerId : userId)),
+      hasMore,
+    };
+  }
+
+  sendMessage(
+    userId: string,
+    peerId: string,
+    text: string,
+    options?: SendMessageOptions,
+  ): Promise<ChatMessageEntity> {
+    return this.delivery.sendMessage(userId, peerId, text, options);
+  }
+
+  markConversationRead(
+    userId: string,
+    conversationId: string,
+  ): Promise<MarkConversationReadResult> {
+    return this.delivery.markConversationRead(userId, conversationId);
+  }
+
+  markPeerMessagesRead(userId: string, peerId: string): Promise<MarkConversationReadResult> {
+    return this.delivery.markPeerMessagesRead(userId, peerId);
+  }
+
+  markPendingMessagesDelivered(recipientId: string): Promise<number> {
+    return this.delivery.markPendingMessagesDelivered(recipientId);
+  }
+
+  listOffers(
+    userId: string,
+    filter: 'all' | 'new' = 'all',
+  ): Promise<{ totalCount: number; newOfferCount: number; offers: OfferEntity[] }> {
+    return this.offers.listOffers(userId, filter);
+  }
+
+  markOfferRead(userId: string, offerId: string): Promise<{ newOfferCount: number }> {
+    return this.offers.markOfferRead(userId, offerId);
+  }
+
+  markAllOffersRead(userId: string): Promise<{ newOfferCount: number }> {
+    return this.offers.markAllOffersRead(userId);
+  }
+
+  claimOffer(
+    userId: string,
+    offerId: string,
+  ): Promise<{ offer: OfferEntity; newOfferCount: number }> {
+    return this.offers.claimOffer(userId, offerId);
+  }
+}

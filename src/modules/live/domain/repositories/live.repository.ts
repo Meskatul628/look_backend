@@ -1,0 +1,28 @@
+import { LiveRoomEntity, LiveSenderSummary } from '../entities/live.entity';
+
+export interface StartPrivateCallRecord {
+  room: LiveRoomEntity;
+  callId: string;
+  callChannelName: string;
+  coinsPerMinute: number;
+  remainingDiamonds: number;
+}
+
+export interface ILiveRepository {
+  listRooms(mode?: 'live' | 'party', page?: number, limit?: number): Promise<LiveRoomEntity[]>;
+  createRoom(hostId: string, mode: 'live' | 'party', title?: string): Promise<LiveRoomEntity>;
+  joinRoom(userId: string, roomId: string): Promise<LiveRoomEntity>;
+  leaveRoom(userId: string, roomId: string): Promise<{ left: boolean; viewerCount: number }>;
+  endRoom(hostId: string, roomId: string): Promise<{ ended: boolean }>;
+  getRoomById(roomId: string): Promise<LiveRoomEntity>;
+  togglePk(
+    hostId: string,
+    roomId: string,
+    opponentHostId?: string,
+  ): Promise<{ isPkActive: boolean; pkBattle: LiveRoomEntity['pkBattle'] }>;
+  requestMultiGuest(userId: string, roomId: string): Promise<{ requestId: string; status: string }>;
+  cancelMultiGuest(userId: string, roomId: string): Promise<{ cancelled: boolean }>;
+  startPrivateCall(userId: string, roomId: string): Promise<StartPrivateCallRecord>;
+  incrementHearts(roomId: string, count?: number): Promise<{ totalHearts: number }>;
+  getSenderSummary(userId: string): Promise<LiveSenderSummary>;
+}

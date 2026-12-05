@@ -1,0 +1,93 @@
+enum Gender {
+  Male
+  Female
+  Other
+}
+
+enum UserRole {
+  USER
+  HOST
+  RESELLER
+  ADMIN
+}
+
+enum OtpPurpose {
+  SIGN_UP
+  FORGOT_PASSWORD
+}
+
+model User {
+  id                    String               @id @default(auto()) @map("_id") @db.ObjectId
+  displayId             String               @unique
+  name                  String
+  username              String               @unique
+  email                 String?
+  phone                 String?
+  passwordHash          String?
+  googleId              String?
+  isGuest               Boolean              @default(false)
+  isVerified            Boolean              @default(false)
+  isBanned              Boolean?             @default(false)
+  suspendedUntil        DateTime?
+  role                  UserRole             @default(USER)
+  avatarUrl             String?
+  coverUrl              String?
+  bio                   String               @default("")
+  country               String               @default("Bangladesh")
+  countryFlag           String               @default("🇧🇩")
+  gender                Gender?
+  dateOfBirth           DateTime?
+  level                 Int                  @default(0)
+  isVip                 Boolean              @default(false)
+  vipTier               String?
+  historicalTopup       Int                  @default(0)
+  historicalConsumption Int                  @default(0)
+  followersCount        Int                  @default(0)
+  followingCount        Int                  @default(0)
+  likesCount            Int                  @default(0)
+  referralCode          String               @unique
+  referredByUserId      String?              @db.ObjectId
+  callCoinsPerMinute    Int                  @default(60)
+  isOnline              Boolean              @default(false)
+  lastSeenAt            DateTime?
+  createdAt             DateTime             @default(now())
+  updatedAt             DateTime             @updatedAt
+
+  wallet                Wallet?
+  refreshTokens         RefreshToken[]
+  resellerApplication   ResellerApplication?
+
+  @@index([email])
+  @@index([phone])
+  @@index([googleId])
+  @@index([country])
+  @@index([level])
+}
+
+model RefreshToken {
+  id         String    @id @default(auto()) @map("_id") @db.ObjectId
+  userId     String    @db.ObjectId
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash  String    @unique
+  deviceInfo String?
+  expiresAt  DateTime
+  revokedAt  DateTime?
+  createdAt  DateTime  @default(now())
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+model OtpCode {
+  id         String     @id @default(auto()) @map("_id") @db.ObjectId
+  target     String
+  purpose    OtpPurpose
+  codeHash   String
+  attempts   Int        @default(0)
+  expiresAt  DateTime
+  consumedAt DateTime?
+  createdAt  DateTime   @default(now())
+
+  @@index([target, purpose])
+  @@index([expiresAt])
+}

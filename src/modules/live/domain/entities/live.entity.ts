@@ -1,0 +1,40 @@
+import { LiveRole, LiveTokenResult } from '@core/interfaces/live-token-provider';
+
+export interface LiveRoomEntity {
+  id: string;
+  hostId: string;
+  hostName?: string;
+  hostAvatar?: string | null;
+  channelName: string;
+  title: string | null;
+  mode: 'live' | 'party';
+  status: 'PREVIEW' | 'LIVE' | 'ENDED';
+  countryFlag: string;
+  coinsPerMinute: number;
+  viewerCount: number;
+  heartCount: number;
+  isPkActive: boolean;
+  isFollowing?: boolean;
+  pkBattle?: {
+    id: string;
+    hostAId: string;
+    hostBId: string;
+    hostAPoints: number;
+    hostBPoints: number;
+    status: string;
+    endsAt: string;
+  } | null;
+}
+
+export interface LiveJoinResult {
+  room: LiveRoomEntity;
+  token: LiveTokenResult;
+  role: LiveRole;
+}
+
+export interface LiveSenderSummary {
+  userId: string;
+  userName: string;
+  userLevel: number;
+  isVip: boolean;
+}

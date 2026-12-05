@@ -1,0 +1,91 @@
+enum WalletCurrency {
+  DIAMONDS
+  BEANS
+}
+
+enum WalletTxType {
+  TOPUP_CREDIT
+  GIFT_SENT
+  GIFT_RECEIVED
+  CALL_SPENT
+  CALL_EARNED
+  WITHDRAW_HOLD
+  WITHDRAW_REFUND
+  REFERRAL_BONUS
+  OFFER_REWARD
+}
+
+enum TopUpCategory {
+  Gold
+  Silver
+  Diamond
+}
+
+enum TopUpStatus {
+  processing
+  completed
+  failed
+}
+
+enum PaymentMethod {
+  bKash
+  Nagad
+}
+
+model Wallet {
+  id        String   @id @default(auto()) @map("_id") @db.ObjectId
+  userId    String   @unique @db.ObjectId
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  diamonds  Int      @default(0)
+  beans     Int      @default(0)
+  updatedAt DateTime @updatedAt
+}
+
+model WalletTransaction {
+  id           String         @id @default(auto()) @map("_id") @db.ObjectId
+  userId       String         @db.ObjectId
+  currency     WalletCurrency
+  type         WalletTxType
+  amount       Int
+  balanceAfter Int
+  referenceId  String?
+  note         String?
+  createdAt    DateTime       @default(now())
+
+  @@index([userId, createdAt])
+}
+
+model TopUpPackage {
+  id             String        @id @default(auto()) @map("_id") @db.ObjectId
+  category       TopUpCategory
+  amount         Int
+  originalAmount Int?
+  priceBdt       Float
+  clusterCount   Int           @default(1)
+  isPopular      Boolean       @default(false)
+  isActive       Boolean       @default(true)
+  sortOrder      Int           @default(0)
+
+  @@index([category, isActive])
+}
+
+model TopUpOrder {
+  id            String        @id @default(auto()) @map("_id") @db.ObjectId
+  orderCode     String        @unique
+  userId        String        @db.ObjectId
+  packageId     String        @db.ObjectId
+  categoryName  TopUpCategory
+  amount        Int
+  priceBdt      Float
+  method        PaymentMethod
+  accountNumber String
+  gatewayTxnId  String?
+  status        TopUpStatus   @default(processing)
+  currentStep   Int           @default(2)
+  statusMessage String
+  createdAt     DateTime      @default(now())
+  completedAt   DateTime?
+
+  @@index([userId, createdAt])
+  @@index([status])
+}

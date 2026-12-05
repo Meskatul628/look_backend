@@ -1,0 +1,45 @@
+enum WithdrawStatus {
+  pending
+  approved
+  paid
+  rejected
+}
+
+enum ResellerStatus {
+  pending
+  approved
+  rejected
+}
+
+model WithdrawRequest {
+  id            String         @id @default(auto()) @map("_id") @db.ObjectId
+  userId        String         @db.ObjectId
+  beansAmount   Int
+  bdtAmount     Float
+  method        PaymentMethod
+  accountNumber String
+  status        WithdrawStatus @default(pending)
+  adminNote     String?
+  createdAt     DateTime       @default(now())
+  processedAt   DateTime?
+
+  @@index([userId, createdAt])
+  @@index([status])
+}
+
+model ResellerApplication {
+  id          String         @id @default(auto()) @map("_id") @db.ObjectId
+  userId      String         @unique @db.ObjectId
+  user        User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  fullName    String
+  phone       String
+  gender      Gender
+  dateOfBirth DateTime
+  selfieUrl   String
+  nidFrontUrl String
+  nidBackUrl  String
+  status      ResellerStatus @default(pending)
+  adminNote   String?
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+}

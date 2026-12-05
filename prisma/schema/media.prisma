@@ -1,0 +1,31 @@
+model MediaPost {
+  id            String   @id @default(auto()) @map("_id") @db.ObjectId
+  authorId      String   @db.ObjectId
+  content       String
+  mediaItems    Json
+  likesCount    Int      @default(0)
+  commentsCount Int      @default(0)
+  createdAt     DateTime @default(now())
+
+  @@index([authorId, createdAt])
+  @@index([createdAt])
+}
+
+model MediaPostLike {
+  id        String   @id @default(auto()) @map("_id") @db.ObjectId
+  postId    String   @db.ObjectId
+  userId    String   @db.ObjectId
+  createdAt DateTime @default(now())
+
+  @@unique([postId, userId])
+}
+
+model MediaComment {
+  id        String   @id @default(auto()) @map("_id") @db.ObjectId
+  postId    String   @db.ObjectId
+  authorId  String   @db.ObjectId
+  content   String
+  createdAt DateTime @default(now())
+
+  @@index([postId, createdAt])
+}

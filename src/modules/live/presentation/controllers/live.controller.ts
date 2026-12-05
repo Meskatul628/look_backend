@@ -1,0 +1,66 @@
+import { Request, Response } from 'express';
+import { sendSuccess } from '@core/utils/api-response';
+import { LiveService } from '../../domain/services/live.service';
+
+export class LiveController {
+  constructor(private readonly liveService: LiveService) {}
+
+  listRooms = async (req: Request, res: Response): Promise<void> => {
+    const rawMode = req.query.mode ? String(req.query.mode) : undefined;
+    const mode = rawMode === 'live' || rawMode === 'party' ? rawMode : undefined;
+    const page = Number(req.query.page ?? 1);
+    const limit = Number(req.query.limit ?? 20);
+    const data = await this.liveService.listRooms(mode, page, limit);
+    sendSuccess(res, data);
+  };
+
+  createRoom = async (req: Request, res: Response): Promise<void> => {
+    const data = await this.liveService.createRoom(req.user!.sub, req.body.mode, req.body.title);
+    sendSuccess(res, data, 'Live room started', 201);
+  };
+
+  joinRoom = async (req: Request, res: Response): Promise<void> => {
+    const data = await this.liveService.joinRoom(req.user!.sub, req.params.roomId);
+    sendSuccess(res, data);
+  };
+
+  leaveRoom = async (req: Request, res: Response): Promise<void> => {
+    const data = await this.liveService.leaveRoom(req.user!.sub, req.params.roomId);
+    sendSuccess(res, data);
+  };
+
+  endRoom = async (req: Request, res: Response): Promise<void> => {
+    const data = await this.liveService.endRoom(req.user!.sub, req.params.roomId);
+    sendSuccess(res, data, 'Live room ended');
+  };
+
+  getToken = async (req: Request, res: Response): Promise<void> => {
+    const role = req.query.role === 'publisher' ? 'publisher' : 'subscriber';
+    const data = await this.liveService.getToken(req.params.roomId, role);
+    sendSuccess(res, data);
+  };
+
+  togglePk = async (req: Request, res: Response): Promise<void> => {
+    const data = await this.liveService.togglePk(
+      req.user!.sub,
+      req.params.roomId,
+      req.body.opponentHostId,
+    );
+    sendSuccess(res, data);
+  };
+
+  requestMultiGuest = async (req: Request, res: Response): Promise<void> => {
+    const data = await this.liveService.requestMultiGuest(req.user!.sub, req.params.roomId);
+    sendSuccess(res, data, 'Multi-guest request sent', 201);
+  };
+
+  cancelMultiGuest = async (req: Request, res: Response): Promise<void> => {
+    const data = await this.liveService.cancelMultiGuest(req.user!.sub, req.params.roomId);
+    sendSuccess(res, data);
+  };
+
+  startPrivateCall = async (req: Request, res: Response): Promise<void> => {
+    const data = await this.liveService.startPrivateCall(req.user!.sub, req.params.roomId);
+    sendSuccess(res, data, 'Private call started', 201);
+  };
+}

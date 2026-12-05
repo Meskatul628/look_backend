@@ -1,0 +1,86 @@
+import { NextFunction, Request, Response } from 'express';
+import { Prisma } from '@prisma/client';
+import { ZodError } from 'zod';
+import { env } from '../config/env';
+import { ErrorCodes } from '../constants/error-codes';
+import { logger } from '../logger/logger';
+import { defaultErrorTracker } from '../observability/error-tracker';
+import { AppError } from './app-error';
+
+export function errorHandler(err: unknown, req: Request, res: Response, _next: NextFunction): void {
+  const requestId = req.requestId ?? 'unknown';
+
+  if (err instanceof AppError) {
+    res.status(err.statusCode).json({
+      success: false,
+      error: {
+        code: err.code,
+        message: err.message,
+        details: err.details ?? null,
+      },
+      requestId,
+    });
+    return;
+  }
+
+  if (err instanceof ZodError) {
+    res.status(400).json({
+      success: false,
+      error: {
+        code: ErrorCodes.VALIDATION_ERROR,
+        message: 'Validation failed',
+        details: err.flatten().fieldErrors,
+      },
+      requestId,
+    });
+    return;
+  }
+
+  if (err instanceof Prisma.PrismaClientKnownRequestError) {
+    if (err.code === 'P2002') {
+      res.status(409).json({
+        success: false,
+        error: {
+          code: ErrorCodes.CONFLICT,
+          message: 'A record with this unique value already exists.',
+          details: env.NODE_ENV === 'development' ? err.meta : null,
+        },
+        requestId,
+      });
+      return;
+    }
+
+    if (err.code === 'P2025') {
+      res.status(404).json({
+        success: false,
+        error: {
+          code: ErrorCodes.NOT_FOUND,
+          message: 'Requested record was not found.',
+          details: null,
+        },
+        requestId,
+      });
+      return;
+    }
+  }
+
+  logger.error({ err, requestId, path: req.path, method: req.method }, 'Unhandled error');
+  defaultErrorTracker.captureException(err, {
+    requestId,
+    path: req.path,
+    method: req.method,
+  });
+
+  res.status(500).json({
+    success: false,
+    error: {
+      code: ErrorCodes.INTERNAL_ERROR,
+      message:
+        env.NODE_ENV === 'production'
+          ? 'Internal server error'
+          : ((err as Error)?.message ?? 'Internal server error'),
+      details: null,
+    },
+    requestId,
+  });
+}

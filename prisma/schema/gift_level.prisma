@@ -1,0 +1,41 @@
+model GiftCatalogItem {
+  id         String  @id @default(auto()) @map("_id") @db.ObjectId
+  tab        String
+  name       String
+  icon       String
+  price      Int
+  levelBadge String?
+  minLevel   Int     @default(0)
+  isActive   Boolean @default(true)
+  sortOrder  Int     @default(0)
+
+  @@unique([tab, name])
+  @@index([tab, isActive])
+}
+
+model GiftTransaction {
+  id          String   @id @default(auto()) @map("_id") @db.ObjectId
+  senderId    String   @db.ObjectId
+  recipientId String   @db.ObjectId
+  giftId      String   @db.ObjectId
+  giftName    String
+  giftIcon    String
+  quantity    Int
+  unitPrice   Int
+  totalCoins  Int
+  beansEarned Int
+  contextType String
+  contextId   String?
+  createdAt   DateTime @default(now())
+
+  @@index([senderId, createdAt])
+  @@index([recipientId, createdAt])
+  @@index([createdAt])
+}
+
+model LevelRule {
+  id             String @id @default(auto()) @map("_id") @db.ObjectId
+  level          Int    @unique
+  label          String
+  requiredPoints Int
+}

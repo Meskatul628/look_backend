@@ -1,0 +1,53 @@
+enum LiveMode {
+  live
+  party
+}
+
+enum LiveRoomStatus {
+  PREVIEW
+  LIVE
+  ENDED
+}
+
+model LiveRoom {
+  id             String         @id @default(auto()) @map("_id") @db.ObjectId
+  hostId         String         @db.ObjectId
+  channelName    String         @unique
+  title          String?
+  mode           LiveMode       @default(live)
+  status         LiveRoomStatus @default(LIVE)
+  countryFlag    String         @default("🇧🇩")
+  coinsPerMinute Int            @default(60)
+  viewerCount    Int            @default(0)
+  heartCount     Int            @default(0)
+  isPkActive     Boolean        @default(false)
+  activePkId     String?        @db.ObjectId
+  startedAt      DateTime       @default(now())
+  endedAt        DateTime?
+
+  @@index([status, mode])
+  @@index([hostId])
+}
+
+model PkBattle {
+  id          String   @id @default(auto()) @map("_id") @db.ObjectId
+  roomId      String   @db.ObjectId
+  hostAId     String   @db.ObjectId
+  hostBId     String   @db.ObjectId
+  hostAPoints Int      @default(0)
+  hostBPoints Int      @default(0)
+  status      String   @default("ACTIVE")
+  startedAt   DateTime @default(now())
+  endsAt      DateTime
+}
+
+model MultiGuestRequest {
+  id        String   @id @default(auto()) @map("_id") @db.ObjectId
+  roomId    String   @db.ObjectId
+  userId    String   @db.ObjectId
+  status    String   @default("PENDING")
+  seatIndex Int?
+  createdAt DateTime @default(now())
+
+  @@unique([roomId, userId])
+}
