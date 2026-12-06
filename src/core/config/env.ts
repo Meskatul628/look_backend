@@ -25,7 +25,7 @@ const envSchema = z
     SMTP_PORT: z.coerce.number().int().positive().default(465),
     EMAIL_USER: z.string().default(''),
     EMAIL_PASS: z.string().default(''),
-    STORAGE_PROVIDER: z.enum(['local', 's3']).default('local'),
+    STORAGE_PROVIDER: z.enum(['local', 's3', 'cloudinary']).default('local'),
     UPLOAD_DIR: z.string().default('./uploads'),
     S3_BUCKET: z.string().default(''),
     S3_REGION: z.string().default('us-east-1'),
@@ -33,6 +33,10 @@ const envSchema = z
     S3_ACCESS_KEY_ID: z.string().default(''),
     S3_SECRET_ACCESS_KEY: z.string().default(''),
     S3_PUBLIC_BASE_URL: z.string().default(''),
+    CLOUDINARY_CLOUD_NAME: z.string().default(''),
+    CLOUDINARY_API_KEY: z.string().default(''),
+    CLOUDINARY_API_SECRET: z.string().default(''),
+    CLOUDINARY_FOLDER: z.string().default('tuki'),
     REDIS_URL: z.string().default(''),
     QUEUE_ENABLED: z.coerce.boolean().default(false),
     SENTRY_DSN: z.string().default(''),
@@ -62,6 +66,21 @@ const envSchema = z
             code: z.ZodIssueCode.custom,
             path: [field],
             message: `${field} is required in production when STORAGE_PROVIDER=s3`,
+          });
+        }
+      }
+    }
+    if (data.STORAGE_PROVIDER === 'cloudinary') {
+      for (const field of [
+        'CLOUDINARY_CLOUD_NAME',
+        'CLOUDINARY_API_KEY',
+        'CLOUDINARY_API_SECRET',
+      ] as const) {
+        if (!data[field].trim()) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: [field],
+            message: `${field} is required in production when STORAGE_PROVIDER=cloudinary`,
           });
         }
       }

@@ -47,6 +47,7 @@ import { IPresenceStore } from '../interfaces/presence-tracker';
 import { IStorageProvider } from '../interfaces/storage-provider';
 import { IErrorTracker, createErrorTracker } from '../observability/error-tracker';
 import { AgoraLiveTokenProvider } from '../providers/agora-token.provider';
+import { CloudinaryStorageProvider } from '../providers/cloudinary-storage.provider';
 import { ConsoleOtpProvider } from '../providers/console-otp.provider';
 import { GoogleTokenInfoProvider } from '../providers/google-token.provider';
 import { LocalStorageProvider } from '../providers/local-storage.provider';
@@ -129,7 +130,11 @@ export function createContainer(overrides: ContainerOverrides = {}): AppContaine
 
   const storageProvider: IStorageProvider =
     overrides.storageProvider ??
-    (env.STORAGE_PROVIDER === 's3' ? new S3StorageProvider() : new LocalStorageProvider());
+    (env.STORAGE_PROVIDER === 's3'
+      ? new S3StorageProvider()
+      : env.STORAGE_PROVIDER === 'cloudinary'
+        ? new CloudinaryStorageProvider()
+        : new LocalStorageProvider());
 
   const realtimePublisher = overrides.realtimePublisher ?? new SocketRealtimePublisher();
   const presenceTracker = overrides.presenceTracker ?? new InMemoryPresenceTracker();
