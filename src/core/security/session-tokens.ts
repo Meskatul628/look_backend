@@ -1,8 +1,28 @@
 import crypto from 'node:crypto';
+import { env } from '../config/env';
 import { sha256 } from '../utils/crypto';
 import { signAccessToken, signRefreshToken } from '../utils/jwt';
 
-export const REFRESH_TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+const UNIT_MS: Record<string, number> = {
+  s: 1000,
+  m: 60 * 1000,
+  h: 60 * 60 * 1000,
+  d: 24 * 60 * 60 * 1000,
+};
+
+export function parseDurationToMs(raw: string, fallbackMs: number): number {
+  const match = raw.trim().match(/^(\d+)([smhd])$/i);
+  if (!match) return fallbackMs;
+  const amount = Number(match[1]);
+  const multiplier = UNIT_MS[match[2].toLowerCase()];
+  if (!Number.isFinite(amount) || amount <= 0 || !multiplier) return fallbackMs;
+  return amount * multiplier;
+}
+
+export const REFRESH_TOKEN_TTL_MS = parseDurationToMs(
+  env.JWT_REFRESH_EXPIRES_IN,
+  90 * 24 * 60 * 60 * 1000,
+);
 
 export interface SessionTokenSubject {
   id: string;
