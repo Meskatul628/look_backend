@@ -89,3 +89,13 @@ model TopUpOrder {
   @@index([userId, createdAt])
   @@index([status])
 }
+
+model TopUpPaymentConfig {
+  id            String        @id @default(auto()) @map("_id") @db.ObjectId
+  method        PaymentMethod @unique
+  accountNumber String        @default("")
+  accountType   String        @default("Personal")
+  instructions  String        @default("Send Money to this number and enter your Transaction ID.")
+  isEnabled     Boolean       @default(true)
+  updatedAt     DateTime      @updatedAt
+}

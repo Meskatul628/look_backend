@@ -14,9 +14,12 @@ import {
   createAdminOfferSchema,
   createAdminTopUpPackageSchema,
   listAdminOffersQuerySchema,
+  listAdminTopUpOrdersQuerySchema,
   listAdminTopUpPackagesQuerySchema,
+  rejectAdminTopUpOrderSchema,
   updateAdminOfferSchema,
   updateAdminTopUpPackageSchema,
+  upsertAdminPaymentMethodSchema,
 } from '../validators/admin.validator';
 
 export function createAdminRoutes(
@@ -26,6 +29,7 @@ export function createAdminRoutes(
   const router = Router();
   const offerParams = objectIdParamSchema('offerId');
   const packageParams = objectIdParamSchema('packageId');
+  const orderParams = objectIdParamSchema('orderId');
 
   router.use(
     authMiddleware,
@@ -73,6 +77,28 @@ export function createAdminRoutes(
     '/topup/packages/:packageId',
     validateRequest({ params: packageParams }),
     asyncHandler(controller.deleteTopUpPackage),
+  );
+
+  router.get('/topup/payment-methods', asyncHandler(controller.listPaymentMethods));
+  router.put(
+    '/topup/payment-methods',
+    validateRequest({ body: upsertAdminPaymentMethodSchema }),
+    asyncHandler(controller.upsertPaymentMethod),
+  );
+  router.get(
+    '/topup/orders',
+    validateRequest({ query: listAdminTopUpOrdersQuerySchema }),
+    asyncHandler(controller.listTopUpOrders),
+  );
+  router.post(
+    '/topup/orders/:orderId/approve',
+    validateRequest({ params: orderParams }),
+    asyncHandler(controller.approveTopUpOrder),
+  );
+  router.post(
+    '/topup/orders/:orderId/reject',
+    validateRequest({ params: orderParams, body: rejectAdminTopUpOrderSchema }),
+    asyncHandler(controller.rejectTopUpOrder),
   );
 
   return router;

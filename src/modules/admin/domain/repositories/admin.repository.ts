@@ -10,6 +10,13 @@ import {
   ListAdminTopUpPackagesFilter,
   UpdateAdminTopUpPackageInput,
 } from '../entities/admin-topup-package.entity';
+import {
+  AdminPaymentMethodConfigEntity,
+  AdminTopUpOrderEntity,
+  ListAdminTopUpOrdersFilter,
+  ListAdminTopUpOrdersResult,
+  UpsertAdminPaymentMethodInput,
+} from '../entities/admin-topup-payment.entity';
 
 export interface IAdminRepository {
   listOffers(filter?: ListAdminOffersFilter): Promise<AdminOfferEntity[]>;
@@ -24,4 +31,12 @@ export interface IAdminRepository {
     input: UpdateAdminTopUpPackageInput,
   ): Promise<AdminTopUpPackageEntity>;
   deleteTopUpPackage(packageId: string): Promise<{ deleted: boolean; packageId: string }>;
+
+  listPaymentMethods(): Promise<AdminPaymentMethodConfigEntity[]>;
+  upsertPaymentMethod(
+    input: UpsertAdminPaymentMethodInput,
+  ): Promise<AdminPaymentMethodConfigEntity>;
+  listTopUpOrders(filter?: ListAdminTopUpOrdersFilter): Promise<ListAdminTopUpOrdersResult>;
+  approveTopUpOrder(orderId: string): Promise<AdminTopUpOrderEntity>;
+  rejectTopUpOrder(orderId: string, reason?: string): Promise<AdminTopUpOrderEntity>;
 }

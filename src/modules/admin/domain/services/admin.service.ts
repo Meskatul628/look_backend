@@ -12,6 +12,13 @@ import {
   ListAdminTopUpPackagesFilter,
   UpdateAdminTopUpPackageInput,
 } from '../entities/admin-topup-package.entity';
+import {
+  AdminPaymentMethodConfigEntity,
+  AdminTopUpOrderEntity,
+  ListAdminTopUpOrdersFilter,
+  ListAdminTopUpOrdersResult,
+  UpsertAdminPaymentMethodInput,
+} from '../entities/admin-topup-payment.entity';
 import { IAdminRepository } from '../repositories/admin.repository';
 
 export class AdminService {
@@ -83,5 +90,42 @@ export class AdminService {
       packageId,
     });
     return result;
+  }
+
+  listPaymentMethods(): Promise<AdminPaymentMethodConfigEntity[]> {
+    return this.repo.listPaymentMethods();
+  }
+
+  async updatePaymentMethod(
+    input: UpsertAdminPaymentMethodInput,
+  ): Promise<AdminPaymentMethodConfigEntity> {
+    const updated = await this.repo.upsertPaymentMethod(input);
+    this.realtime.broadcast(SocketEvents.TOPUP_CONFIG_UPDATED, {
+      method: updated.method,
+      config: updated,
+    });
+    return updated;
+  }
+
+  listTopUpOrders(filter?: ListAdminTopUpOrdersFilter): Promise<ListAdminTopUpOrdersResult> {
+    return this.repo.listTopUpOrders(filter);
+  }
+
+  async approveTopUpOrder(orderId: string): Promise<AdminTopUpOrderEntity> {
+    const updated = await this.repo.approveTopUpOrder(orderId);
+    this.realtime.emitToUser(updated.userId, SocketEvents.TOPUP_ORDER_UPDATED, {
+      action: 'approved',
+      order: updated,
+    });
+    return updated;
+  }
+
+  async rejectTopUpOrder(orderId: string, reason?: string): Promise<AdminTopUpOrderEntity> {
+    const updated = await this.repo.rejectTopUpOrder(orderId, reason);
+    this.realtime.emitToUser(updated.userId, SocketEvents.TOPUP_ORDER_UPDATED, {
+      action: 'rejected',
+      order: updated,
+    });
+    return updated;
   }
 }

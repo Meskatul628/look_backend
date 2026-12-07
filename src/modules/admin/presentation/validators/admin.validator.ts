@@ -1,4 +1,4 @@
-import { TopUpCategory } from '@prisma/client';
+import { PaymentMethod, TopUpCategory, TopUpStatus } from '@prisma/client';
 import { z } from 'zod';
 
 const hexColorRegex = /^#[0-9A-Fa-f]{6}$/;
@@ -49,3 +49,26 @@ export const updateAdminTopUpPackageSchema = createAdminTopUpPackageSchema
   .refine((data) => Object.keys(data).length > 0, {
     message: 'At least one field must be provided to update a package',
   });
+
+export const upsertAdminPaymentMethodSchema = z.object({
+  method: z.nativeEnum(PaymentMethod),
+  accountNumber: z
+    .string()
+    .trim()
+    .min(11, 'Payment number must be at least 11 digits')
+    .max(20),
+  accountType: z.string().trim().min(2).max(40).optional(),
+  instructions: z.string().trim().min(2).max(240).optional(),
+  isEnabled: z.boolean().optional(),
+});
+
+export const listAdminTopUpOrdersQuerySchema = z.object({
+  status: z.nativeEnum(TopUpStatus).optional(),
+  search: z.string().trim().max(100).optional(),
+  page: z.coerce.number().int().min(1).optional(),
+  limit: z.coerce.number().int().min(1).max(100).optional(),
+});
+
+export const rejectAdminTopUpOrderSchema = z.object({
+  reason: z.string().trim().min(2).max(200).optional(),
+});

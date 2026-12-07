@@ -17,6 +17,11 @@ export class WalletController {
     sendSuccess(res, data);
   };
 
+  getPaymentMethods = async (_req: Request, res: Response): Promise<void> => {
+    const data = await this.walletService.getPaymentMethods();
+    sendSuccess(res, data);
+  };
+
   createTopUpOrder = async (req: Request, res: Response): Promise<void> => {
     const data = await this.walletService.createTopUpOrder({
       userId: req.user!.sub,

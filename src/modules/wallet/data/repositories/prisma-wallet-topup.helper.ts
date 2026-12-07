@@ -1,5 +1,14 @@
 import crypto from 'node:crypto';
-import { PrismaClient, TopUpCategory, TopUpOrder, TopUpPackage, TopUpStatus } from '@prisma/client';
+import {
+  PaymentMethod,
+  Prisma,
+  PrismaClient,
+  TopUpCategory,
+  TopUpOrder,
+  TopUpPackage,
+  TopUpPaymentConfig,
+  TopUpStatus,
+} from '@prisma/client';
 import { DEFAULT_TOPUP_PACKAGES, resolveLevelFromPoints } from '@core/constants/economy-catalog';
 import { BadRequestError, NotFoundError } from '@core/errors/app-error';
 import { loadLevelRules, resolveLevelPoints } from '@core/utils/level-progress';
@@ -65,6 +74,53 @@ export function mapTopUpOrder(order: TopUpOrder) {
   };
 }
 
+export function mapTopUpPaymentConfig(cfg: TopUpPaymentConfig) {
+  return {
+    id: cfg.id,
+    method: cfg.method,
+    accountNumber: cfg.accountNumber,
+    accountType: cfg.accountType,
+    instructions: cfg.instructions,
+    isEnabled: cfg.isEnabled,
+    updatedAt: cfg.updatedAt.toISOString(),
+  };
+}
+
+export const DEFAULT_PAYMENT_CONFIGS = [
+  {
+    method: PaymentMethod.bKash,
+    accountNumber: '',
+    accountType: 'Personal',
+    instructions: 'Send Money to this bKash number and enter your Transaction ID (TrxID).',
+    isEnabled: true,
+  },
+  {
+    method: PaymentMethod.Nagad,
+    accountNumber: '',
+    accountType: 'Personal',
+    instructions: 'Send Money to this Nagad number and enter your Transaction ID (TrxID).',
+    isEnabled: true,
+  },
+] as const;
+
+export async function ensureDefaultPaymentConfigs(prisma: PrismaClient) {
+  const existing = await prisma.topUpPaymentConfig.findMany();
+  const existingMethods = new Set(existing.map((c) => c.method));
+  const missing = DEFAULT_PAYMENT_CONFIGS.filter((c) => !existingMethods.has(c.method));
+  if (missing.length > 0) {
+    for (const entry of missing) {
+      await prisma.topUpPaymentConfig.create({ data: entry }).catch(() => undefined);
+    }
+    return prisma.topUpPaymentConfig.findMany({ orderBy: { method: 'asc' } });
+  }
+  return existing.sort((a, b) => a.method.localeCompare(b.method));
+}
+
+export async function getTopUpPaymentMethods(prisma: PrismaClient) {
+  const configs = await ensureDefaultPaymentConfigs(prisma);
+  return configs.map(mapTopUpPaymentConfig);
+}
+
 export async function getTopUpPackages(prisma: PrismaClient, category?: TopUpCategory) {
   const existingCount = await prisma.topUpPackage.count();
   if (existingCount === 0) {
@@ -98,6 +154,8 @@ export async function createTopUpOrderRecord(prisma: PrismaClient, input: Create
   const yyyymmdd = `${now.getUTCFullYear()}${String(now.getUTCMonth() + 1).padStart(2, '0')}${String(now.getUTCDate()).padStart(2, '0')}`;
   const orderCode = `TK-${yyyymmdd}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
 
+  const trimmedTxn = input.gatewayTxnId?.trim() || null;
+
   const order = await prisma.topUpOrder.create({
     data: {
       orderCode,
@@ -107,11 +165,13 @@ export async function createTopUpOrderRecord(prisma: PrismaClient, input: Create
       amount: pkg.amount,
       priceBdt: pkg.priceBdt,
       method: input.method,
-      accountNumber: maskAccountNumber(input.accountNumber),
-      gatewayTxnId: input.gatewayTxnId?.trim() || null,
+      accountNumber: input.accountNumber.trim(),
+      gatewayTxnId: trimmedTxn,
       status: TopUpStatus.processing,
       currentStep: 2,
-      statusMessage: `Verifying ${input.method} payment confirmation...`,
+      statusMessage: trimmedTxn
+        ? `Waiting for Admin approval (TrxID: ${trimmedTxn})`
+        : `Waiting for Admin approval (${input.method})`,
     },
   });
 
@@ -160,6 +220,70 @@ export async function getUserTopUpOrderById(prisma: PrismaClient, userId: string
   if (!order) throw new NotFoundError('Top-up order not found');
 
   return mapTopUpOrder(order);
+}
+
+export async function creditTopUpOrderInTx(
+  tx: Prisma.TransactionClient,
+  order: TopUpOrder,
+  user: {
+    id: string;
+    level: number;
+    vipTier: string | null;
+    historicalTopup: number;
+    historicalConsumption: number;
+  },
+  options: { statusMessage: string; gatewayTxnId?: string | null },
+) {
+  const wallet = await tx.wallet.upsert({
+    where: { userId: user.id },
+    update: { diamonds: { increment: order.amount } },
+    create: { userId: user.id, diamonds: order.amount, beans: 0 },
+  });
+
+  const rules = await loadLevelRules(tx);
+  const points = resolveLevelPoints(
+    user.historicalTopup + order.amount,
+    user.historicalConsumption,
+  );
+  const nextLevel = resolveLevelFromPoints(points, rules);
+
+  await tx.user.update({
+    where: { id: user.id },
+    data: {
+      historicalTopup: { increment: order.amount },
+      level: nextLevel,
+    },
+  });
+
+  const updatedOrder = await tx.topUpOrder.update({
+    where: { id: order.id },
+    data: {
+      status: TopUpStatus.completed,
+      currentStep: 3,
+      statusMessage: options.statusMessage,
+      gatewayTxnId:
+        options.gatewayTxnId?.trim() || order.gatewayTxnId || `TXN-${order.orderCode}`,
+      completedAt: new Date(),
+    },
+  });
+
+  await tx.walletTransaction.create({
+    data: {
+      userId: user.id,
+      currency: 'DIAMONDS',
+      type: 'TOPUP_CREDIT',
+      amount: order.amount,
+      balanceAfter: wallet.diamonds,
+      referenceId: order.id,
+      note: `Top-up ${order.orderCode}`,
+    },
+  });
+
+  return {
+    order: updatedOrder,
+    wallet,
+    nextLevel,
+  };
 }
 
 export async function verifyUserTopUpPurchase(
@@ -216,48 +340,9 @@ export async function verifyUserTopUpPurchase(
       throw new BadRequestError('Failed order cannot be verified');
     }
 
-    const wallet = await tx.wallet.upsert({
-      where: { userId: cleanUserId },
-      update: { diamonds: { increment: order.amount } },
-      create: { userId: cleanUserId, diamonds: order.amount, beans: 0 },
-    });
-
-    const rules = await loadLevelRules(tx);
-    const points = resolveLevelPoints(
-      user.historicalTopup + order.amount,
-      user.historicalConsumption,
-    );
-    const nextLevel = resolveLevelFromPoints(points, rules);
-
-    await tx.user.update({
-      where: { id: cleanUserId },
-      data: {
-        historicalTopup: { increment: order.amount },
-        level: nextLevel,
-      },
-    });
-
-    const updatedOrder = await tx.topUpOrder.update({
-      where: { id: order.id },
-      data: {
-        status: TopUpStatus.completed,
-        currentStep: 3,
-        statusMessage: 'Diamonds credited to your wallet',
-        gatewayTxnId: gatewayTxnId?.trim() || order.gatewayTxnId || `TXN-${order.orderCode}`,
-        completedAt: new Date(),
-      },
-    });
-
-    await tx.walletTransaction.create({
-      data: {
-        userId: cleanUserId,
-        currency: 'DIAMONDS',
-        type: 'TOPUP_CREDIT',
-        amount: order.amount,
-        balanceAfter: wallet.diamonds,
-        referenceId: order.id,
-        note: `Top-up ${order.orderCode}`,
-      },
+    const { order: updatedOrder, wallet, nextLevel } = await creditTopUpOrderInTx(tx, order, user, {
+      statusMessage: 'Diamonds credited to your wallet',
+      gatewayTxnId,
     });
 
     return {

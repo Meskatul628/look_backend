@@ -19,6 +19,7 @@ export function createWalletRoutes(controller: WalletController): Router {
 
   router.get('/wallet/balance', asyncHandler(controller.getBalance));
   router.get('/wallet/packages', asyncHandler(controller.getPackages));
+  router.get('/topup/payment-methods', asyncHandler(controller.getPaymentMethods));
   router.post(
     '/wallet/verify-purchase',
     validateRequest({ body: verifyPurchaseSchema }),

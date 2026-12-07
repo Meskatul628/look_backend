@@ -23,6 +23,7 @@ import {
   assertValidObjectId,
   createTopUpOrderRecord,
   getTopUpPackages,
+  getTopUpPaymentMethods,
   getUserTopUpOrderById,
   listUserTopUpOrders,
   verifyUserTopUpPurchase,
@@ -58,6 +59,10 @@ export class PrismaWalletRepository implements IWalletRepository {
 
   async getPackages(category?: 'Gold' | 'Silver' | 'Diamond'): Promise<unknown[]> {
     return getTopUpPackages(this.prisma, category);
+  }
+
+  async getPaymentMethods(): Promise<unknown[]> {
+    return getTopUpPaymentMethods(this.prisma);
   }
 
   async createTopUpOrder(input: CreateTopUpOrderInput): Promise<unknown> {

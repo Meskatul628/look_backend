@@ -16,6 +16,10 @@ export class WalletService {
     return this.walletRepo.getPackages(category);
   }
 
+  getPaymentMethods() {
+    return this.walletRepo.getPaymentMethods();
+  }
+
   createTopUpOrder(input: CreateTopUpOrderInput) {
     return this.walletRepo.createTopUpOrder(input);
   }

@@ -1,4 +1,4 @@
-import { TopUpCategory } from '@prisma/client';
+import { TopUpCategory, TopUpStatus } from '@prisma/client';
 import { Request, Response } from 'express';
 import { sendSuccess } from '@core/utils/api-response';
 import { AdminService } from '../../domain/services/admin.service';
@@ -65,5 +65,39 @@ export class AdminController {
   deleteTopUpPackage = async (req: Request, res: Response): Promise<void> => {
     const result = await this.adminService.deleteTopUpPackage(req.params.packageId);
     sendSuccess(res, result, 'Top-up package deleted');
+  };
+
+  listPaymentMethods = async (_req: Request, res: Response): Promise<void> => {
+    const methods = await this.adminService.listPaymentMethods();
+    sendSuccess(res, { methods });
+  };
+
+  upsertPaymentMethod = async (req: Request, res: Response): Promise<void> => {
+    const updated = await this.adminService.updatePaymentMethod(req.body);
+    sendSuccess(res, updated, 'Payment method updated');
+  };
+
+  listTopUpOrders = async (req: Request, res: Response): Promise<void> => {
+    const status = req.query.status as TopUpStatus | undefined;
+    const search = req.query.search as string | undefined;
+    const page = req.query.page ? Number(req.query.page) : undefined;
+    const limit = req.query.limit ? Number(req.query.limit) : undefined;
+    const result = await this.adminService.listTopUpOrders({
+      ...(status ? { status } : {}),
+      ...(search ? { search } : {}),
+      ...(page ? { page } : {}),
+      ...(limit ? { limit } : {}),
+    });
+    sendSuccess(res, result);
+  };
+
+  approveTopUpOrder = async (req: Request, res: Response): Promise<void> => {
+    const updated = await this.adminService.approveTopUpOrder(req.params.orderId);
+    sendSuccess(res, updated, 'Top-up order approved and diamonds credited');
+  };
+
+  rejectTopUpOrder = async (req: Request, res: Response): Promise<void> => {
+    const updated = await this.adminService.rejectTopUpOrder(req.params.orderId, req.body?.reason);
+    sendSuccess(res, updated, 'Top-up order rejected');
   };
 }

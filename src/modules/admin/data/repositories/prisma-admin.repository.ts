@@ -1,6 +1,12 @@
-import { PrismaClient, TopUpPackage } from '@prisma/client';
+import { PrismaClient, TopUpPackage, TopUpStatus } from '@prisma/client';
 import { DEFAULT_TOPUP_PACKAGES } from '@core/constants/economy-catalog';
 import { BadRequestError, ConflictError, NotFoundError } from '@core/errors/app-error';
+import {
+  creditTopUpOrderInTx,
+  ensureDefaultPaymentConfigs,
+  mapTopUpOrder,
+  mapTopUpPaymentConfig,
+} from '@modules/wallet/data/repositories/prisma-wallet-topup.helper';
 import {
   AdminOfferEntity,
   CreateAdminOfferInput,
@@ -13,6 +19,13 @@ import {
   ListAdminTopUpPackagesFilter,
   UpdateAdminTopUpPackageInput,
 } from '../../domain/entities/admin-topup-package.entity';
+import {
+  AdminPaymentMethodConfigEntity,
+  AdminTopUpOrderEntity,
+  ListAdminTopUpOrdersFilter,
+  ListAdminTopUpOrdersResult,
+  UpsertAdminPaymentMethodInput,
+} from '../../domain/entities/admin-topup-payment.entity';
 import { IAdminRepository } from '../../domain/repositories/admin.repository';
 
 const OBJECT_ID_REGEX = /^[a-fA-F0-9]{24}$/;
@@ -287,5 +300,162 @@ export class PrismaAdminRepository implements IAdminRepository {
 
     await this.prisma.topUpPackage.delete({ where: { id: packageId } });
     return { deleted: true, packageId };
+  }
+
+  async listPaymentMethods(): Promise<AdminPaymentMethodConfigEntity[]> {
+    const configs = await ensureDefaultPaymentConfigs(this.prisma);
+    return configs.map(mapTopUpPaymentConfig);
+  }
+
+  async upsertPaymentMethod(
+    input: UpsertAdminPaymentMethodInput,
+  ): Promise<AdminPaymentMethodConfigEntity> {
+    const updated = await this.prisma.topUpPaymentConfig.upsert({
+      where: { method: input.method },
+      create: {
+        method: input.method,
+        accountNumber: input.accountNumber.trim(),
+        accountType: input.accountType?.trim() || 'Personal',
+        instructions:
+          input.instructions?.trim() ||
+          `Send Money to this ${input.method} number and enter your Transaction ID (TrxID).`,
+        isEnabled: input.isEnabled ?? true,
+      },
+      update: {
+        accountNumber: input.accountNumber.trim(),
+        ...(input.accountType !== undefined ? { accountType: input.accountType.trim() } : {}),
+        ...(input.instructions !== undefined ? { instructions: input.instructions.trim() } : {}),
+        ...(input.isEnabled !== undefined ? { isEnabled: input.isEnabled } : {}),
+      },
+    });
+    return mapTopUpPaymentConfig(updated);
+  }
+
+  private mergeOrderWithUser(
+    order: Parameters<typeof mapTopUpOrder>[0],
+    user?: { id: string; name: string; displayId: string; email: string | null },
+  ): AdminTopUpOrderEntity {
+    const mapped = mapTopUpOrder(order);
+    return {
+      ...mapped,
+      userId: order.userId,
+      userName: user?.name ?? 'Tuki User',
+      userDisplayId: user?.displayId ?? '',
+      userEmail: user?.email ?? null,
+    };
+  }
+
+  async listTopUpOrders(
+    filter: ListAdminTopUpOrdersFilter = {},
+  ): Promise<ListAdminTopUpOrdersResult> {
+    const safePage = Math.max(1, filter.page ?? 1);
+    const safeLimit = Math.min(100, Math.max(1, filter.limit ?? 40));
+    const trimmedSearch = filter.search?.trim();
+
+    const where = {
+      ...(filter.status ? { status: filter.status } : {}),
+      ...(trimmedSearch
+        ? {
+            OR: [
+              { orderCode: { contains: trimmedSearch, mode: 'insensitive' as const } },
+              { gatewayTxnId: { contains: trimmedSearch, mode: 'insensitive' as const } },
+              { accountNumber: { contains: trimmedSearch, mode: 'insensitive' as const } },
+            ],
+          }
+        : {}),
+    };
+
+    const [orders, totalCount, pendingCount, completedCount, failedCount] = await Promise.all([
+      this.prisma.topUpOrder.findMany({
+        where,
+        orderBy: { createdAt: 'desc' },
+        skip: (safePage - 1) * safeLimit,
+        take: safeLimit,
+      }),
+      this.prisma.topUpOrder.count({ where }),
+      this.prisma.topUpOrder.count({ where: { status: TopUpStatus.processing } }),
+      this.prisma.topUpOrder.count({ where: { status: TopUpStatus.completed } }),
+      this.prisma.topUpOrder.count({ where: { status: TopUpStatus.failed } }),
+    ]);
+
+    const userIds = [...new Set(orders.map((o) => o.userId))];
+    const users =
+      userIds.length > 0
+        ? await this.prisma.user.findMany({
+            where: { id: { in: userIds } },
+            select: { id: true, name: true, displayId: true, email: true },
+          })
+        : [];
+    const usersById = new Map(users.map((u) => [u.id, u]));
+
+    return {
+      orders: orders.map((o) => this.mergeOrderWithUser(o, usersById.get(o.userId))),
+      totalCount,
+      pendingCount,
+      completedCount,
+      failedCount,
+    };
+  }
+
+  async approveTopUpOrder(orderId: string): Promise<AdminTopUpOrderEntity> {
+    this.assertObjectId(orderId, 'orderId');
+
+    const result = await this.prisma.$transaction(async (tx) => {
+      const order = await tx.topUpOrder.findUnique({ where: { id: orderId } });
+      if (!order) throw new NotFoundError('Top-up order not found');
+      if (order.status !== TopUpStatus.processing) {
+        throw new BadRequestError(`Cannot approve order with status ${order.status}`);
+      }
+
+      const user = await tx.user.findUnique({
+        where: { id: order.userId },
+        select: {
+          id: true,
+          name: true,
+          displayId: true,
+          email: true,
+          level: true,
+          vipTier: true,
+          historicalTopup: true,
+          historicalConsumption: true,
+        },
+      });
+      if (!user) throw new NotFoundError('User not found');
+
+      const { order: updatedOrder } = await creditTopUpOrderInTx(tx, order, user, {
+        statusMessage: 'Approved by Admin — Diamonds credited',
+      });
+
+      return this.mergeOrderWithUser(updatedOrder, user);
+    });
+
+    return result;
+  }
+
+  async rejectTopUpOrder(orderId: string, reason?: string): Promise<AdminTopUpOrderEntity> {
+    this.assertObjectId(orderId, 'orderId');
+
+    const order = await this.prisma.topUpOrder.findUnique({ where: { id: orderId } });
+    if (!order) throw new NotFoundError('Top-up order not found');
+    if (order.status !== TopUpStatus.processing) {
+      throw new BadRequestError(`Cannot reject order with status ${order.status}`);
+    }
+
+    const updated = await this.prisma.topUpOrder.update({
+      where: { id: orderId },
+      data: {
+        status: TopUpStatus.failed,
+        currentStep: 3,
+        statusMessage: reason?.trim() || 'Rejected by Admin — Transaction not verified',
+        completedAt: new Date(),
+      },
+    });
+
+    const user = await this.prisma.user.findUnique({
+      where: { id: updated.userId },
+      select: { id: true, name: true, displayId: true, email: true },
+    });
+
+    return this.mergeOrderWithUser(updated, user ?? undefined);
   }
 }

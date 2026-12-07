@@ -8,6 +8,7 @@ import {
 export interface IWalletRepository {
   getBalance(userId: string): Promise<WalletBalanceEntity>;
   getPackages(category?: 'Gold' | 'Silver' | 'Diamond'): Promise<unknown[]>;
+  getPaymentMethods(): Promise<unknown[]>;
   createTopUpOrder(input: CreateTopUpOrderInput): Promise<unknown>;
   listTopUpOrders(
     userId: string,
