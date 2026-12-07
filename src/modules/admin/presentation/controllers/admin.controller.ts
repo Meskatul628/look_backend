@@ -1,6 +1,13 @@
-import { ResellerStatus, TopUpCategory, TopUpStatus, WithdrawStatus } from '@prisma/client';
+import {
+  ResellerStatus,
+  TopUpCategory,
+  TopUpStatus,
+  UserRole,
+  WithdrawStatus,
+} from '@prisma/client';
 import { Request, Response } from 'express';
 import { sendSuccess } from '@core/utils/api-response';
+import { AdminUserStandingFilter } from '../../domain/entities/admin-user.entity';
 import { AdminService } from '../../domain/services/admin.service';
 
 export class AdminController {
@@ -178,5 +185,55 @@ export class AdminController {
       req.body?.adminNote,
     );
     sendSuccess(res, updated, 'Reseller application rejected');
+  };
+
+  listUsers = async (req: Request, res: Response): Promise<void> => {
+    const status = req.query.status as AdminUserStandingFilter | undefined;
+    const role = req.query.role as UserRole | undefined;
+    const search = req.query.search as string | undefined;
+    const page = req.query.page ? Number(req.query.page) : undefined;
+    const limit = req.query.limit ? Number(req.query.limit) : undefined;
+
+    const result = await this.adminService.listUsers({
+      ...(status ? { status } : {}),
+      ...(role ? { role } : {}),
+      ...(search ? { search } : {}),
+      ...(page ? { page } : {}),
+      ...(limit ? { limit } : {}),
+    });
+    sendSuccess(res, result);
+  };
+
+  getUserDetail = async (req: Request, res: Response): Promise<void> => {
+    const user = await this.adminService.getUserDetail(req.params.userId);
+    sendSuccess(res, user);
+  };
+
+  banUser = async (req: Request, res: Response): Promise<void> => {
+    const updated = await this.adminService.banUser(req.params.userId, req.user!.sub, req.body);
+    sendSuccess(
+      res,
+      updated,
+      updated.isBanned ? 'User permanently blocked' : 'User temporarily suspended',
+    );
+  };
+
+  unbanUser = async (req: Request, res: Response): Promise<void> => {
+    const updated = await this.adminService.unbanUser(req.params.userId);
+    sendSuccess(res, updated, 'User block lifted');
+  };
+
+  updateUserRole = async (req: Request, res: Response): Promise<void> => {
+    const updated = await this.adminService.updateUserRole(
+      req.params.userId,
+      req.user!.sub,
+      req.body.role,
+    );
+    sendSuccess(res, updated, 'User role updated');
+  };
+
+  updateUserVip = async (req: Request, res: Response): Promise<void> => {
+    const updated = await this.adminService.updateUserVip(req.params.userId, req.body);
+    sendSuccess(res, updated, 'User VIP status updated');
   };
 }

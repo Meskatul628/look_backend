@@ -45,6 +45,13 @@ import {
   ListAdminResellersResult,
 } from '../../domain/entities/admin-reseller.entity';
 import {
+  AdminUserEntity,
+  BanAdminUserInput,
+  ListAdminUsersFilter,
+  ListAdminUsersResult,
+  UpdateAdminUserVipInput,
+} from '../../domain/entities/admin-user.entity';
+import {
   AdminWithdrawConfigEntity,
   AdminWithdrawRequestEntity,
   ListAdminWithdrawsFilter,
@@ -903,5 +910,254 @@ export class PrismaAdminRepository implements IAdminRepository {
 
       return this.mergeResellerWithUser(updatedApp, updatedUser);
     });
+  }
+
+  private toAdminUserEntity(user: {
+    id: string;
+    displayId: string;
+    name: string;
+    username: string;
+    email: string | null;
+    phone: string | null;
+    avatarUrl: string | null;
+    country: string;
+    countryFlag: string;
+    role: UserRole;
+    level: number;
+    isVip: boolean;
+    vipTier: string | null;
+    isVerified: boolean;
+    isGuest: boolean;
+    isBanned: boolean | null;
+    suspendedUntil: Date | null;
+    isOnline: boolean;
+    lastSeenAt: Date | null;
+    followersCount: number;
+    followingCount: number;
+    createdAt: Date;
+    wallet?: { diamonds: number; beans: number } | null;
+  }): AdminUserEntity {
+    return {
+      id: user.id,
+      displayId: user.displayId,
+      name: user.name,
+      username: user.username,
+      email: user.email,
+      phone: user.phone,
+      avatarUrl: user.avatarUrl,
+      country: user.country,
+      countryFlag: user.countryFlag,
+      role: user.role,
+      level: user.level,
+      isVip: user.isVip,
+      vipTier: user.vipTier,
+      isVerified: user.isVerified,
+      isGuest: user.isGuest,
+      isBanned: user.isBanned === true,
+      suspendedUntil: user.suspendedUntil ? user.suspendedUntil.toISOString() : null,
+      isOnline: user.isOnline,
+      lastSeenAt: user.lastSeenAt ? user.lastSeenAt.toISOString() : null,
+      diamonds: user.wallet?.diamonds ?? 0,
+      beans: user.wallet?.beans ?? 0,
+      followersCount: user.followersCount,
+      followingCount: user.followingCount,
+      createdAt: user.createdAt.toISOString(),
+    };
+  }
+
+  async listUsers(filter: ListAdminUsersFilter = {}): Promise<ListAdminUsersResult> {
+    const safePage = Math.max(1, filter.page ?? 1);
+    const safeLimit = Math.min(100, Math.max(1, filter.limit ?? 40));
+    const trimmedSearch = filter.search?.trim();
+    const now = new Date();
+
+    const notBannedFilter = {
+      OR: [{ isBanned: false }, { isBanned: null }, { isBanned: { isSet: false } }],
+    };
+    const notSuspendedFilter = {
+      OR: [
+        { suspendedUntil: null },
+        { suspendedUntil: { isSet: false } },
+        { suspendedUntil: { lte: now } },
+      ],
+    };
+
+    const statusClause =
+      filter.status === 'banned'
+        ? [{ isBanned: true }]
+        : filter.status === 'suspended'
+          ? [notBannedFilter, { suspendedUntil: { gt: now } }]
+          : filter.status === 'active'
+            ? [notBannedFilter, notSuspendedFilter]
+            : [];
+
+    const searchClause = trimmedSearch
+      ? [
+          {
+            OR: [
+              ...(OBJECT_ID_REGEX.test(trimmedSearch) ? [{ id: trimmedSearch }] : []),
+              { displayId: { contains: trimmedSearch, mode: 'insensitive' as const } },
+              { name: { contains: trimmedSearch, mode: 'insensitive' as const } },
+              { username: { contains: trimmedSearch, mode: 'insensitive' as const } },
+              { email: { contains: trimmedSearch, mode: 'insensitive' as const } },
+              { phone: { contains: trimmedSearch, mode: 'insensitive' as const } },
+            ],
+          },
+        ]
+      : [];
+
+    const where = {
+      ...(filter.role ? { role: filter.role } : {}),
+      ...(statusClause.length > 0 || searchClause.length > 0
+        ? { AND: [...statusClause, ...searchClause] }
+        : {}),
+    };
+
+    const [rows, totalCount, activeCount, suspendedCount, bannedCount] = await Promise.all([
+      this.prisma.user.findMany({
+        where,
+        orderBy: { createdAt: 'desc' },
+        skip: (safePage - 1) * safeLimit,
+        take: safeLimit,
+        include: { wallet: { select: { diamonds: true, beans: true } } },
+      }),
+      this.prisma.user.count({ where }),
+      this.prisma.user.count({ where: { AND: [notBannedFilter, notSuspendedFilter] } }),
+      this.prisma.user.count({
+        where: { AND: [notBannedFilter, { suspendedUntil: { gt: now } }] },
+      }),
+      this.prisma.user.count({ where: { isBanned: true } }),
+    ]);
+
+    return {
+      users: rows.map((u) => this.toAdminUserEntity(u)),
+      totalCount,
+      activeCount,
+      suspendedCount,
+      bannedCount,
+    };
+  }
+
+  async getUserDetail(userId: string): Promise<AdminUserEntity> {
+    this.assertObjectId(userId, 'userId');
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      include: { wallet: { select: { diamonds: true, beans: true } } },
+    });
+    if (!user) throw new NotFoundError('User not found');
+    return this.toAdminUserEntity(user);
+  }
+
+  async banUser(
+    targetUserId: string,
+    actorUserId: string,
+    input: BanAdminUserInput,
+  ): Promise<AdminUserEntity> {
+    this.assertObjectId(targetUserId, 'userId');
+    if (targetUserId === actorUserId) {
+      throw new BadRequestError('You cannot block your own admin account');
+    }
+
+    const existing = await this.prisma.user.findUnique({
+      where: { id: targetUserId },
+      select: { id: true, role: true },
+    });
+    if (!existing) throw new NotFoundError('User not found');
+
+    const isTemporary =
+      input.permanent !== true &&
+      typeof input.durationHours === 'number' &&
+      input.durationHours > 0;
+
+    const suspendedUntil = isTemporary
+      ? new Date(Date.now() + input.durationHours! * 60 * 60 * 1000)
+      : null;
+
+    const updated = await this.prisma.user.update({
+      where: { id: targetUserId },
+      data: {
+        isBanned: !isTemporary,
+        suspendedUntil,
+        isOnline: false,
+      },
+      include: { wallet: { select: { diamonds: true, beans: true } } },
+    });
+
+    await this.prisma.refreshToken
+      .updateMany({
+        where: {
+          userId: targetUserId,
+          OR: [{ revokedAt: null }, { revokedAt: { isSet: false } }],
+        },
+        data: { revokedAt: new Date() },
+      })
+      .catch(() => {});
+
+    return this.toAdminUserEntity(updated);
+  }
+
+  async unbanUser(targetUserId: string): Promise<AdminUserEntity> {
+    this.assertObjectId(targetUserId, 'userId');
+    const existing = await this.prisma.user.findUnique({
+      where: { id: targetUserId },
+      select: { id: true },
+    });
+    if (!existing) throw new NotFoundError('User not found');
+
+    const updated = await this.prisma.user.update({
+      where: { id: targetUserId },
+      data: {
+        isBanned: false,
+        suspendedUntil: null,
+      },
+      include: { wallet: { select: { diamonds: true, beans: true } } },
+    });
+    return this.toAdminUserEntity(updated);
+  }
+
+  async updateUserRole(
+    targetUserId: string,
+    actorUserId: string,
+    role: UserRole,
+  ): Promise<AdminUserEntity> {
+    this.assertObjectId(targetUserId, 'userId');
+    if (targetUserId === actorUserId && role !== UserRole.ADMIN) {
+      throw new BadRequestError('You cannot remove your own ADMIN role');
+    }
+
+    const existing = await this.prisma.user.findUnique({
+      where: { id: targetUserId },
+      select: { id: true },
+    });
+    if (!existing) throw new NotFoundError('User not found');
+
+    const updated = await this.prisma.user.update({
+      where: { id: targetUserId },
+      data: { role },
+      include: { wallet: { select: { diamonds: true, beans: true } } },
+    });
+    return this.toAdminUserEntity(updated);
+  }
+
+  async updateUserVip(
+    targetUserId: string,
+    input: UpdateAdminUserVipInput,
+  ): Promise<AdminUserEntity> {
+    this.assertObjectId(targetUserId, 'userId');
+    const existing = await this.prisma.user.findUnique({
+      where: { id: targetUserId },
+      select: { id: true },
+    });
+    if (!existing) throw new NotFoundError('User not found');
+
+    const updated = await this.prisma.user.update({
+      where: { id: targetUserId },
+      data: {
+        isVip: input.isVip,
+        vipTier: input.isVip ? input.vipTier?.trim() || 'Gold' : null,
+      },
+      include: { wallet: { select: { diamonds: true, beans: true } } },
+    });
+    return this.toAdminUserEntity(updated);
   }
 }

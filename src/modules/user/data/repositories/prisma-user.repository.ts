@@ -83,6 +83,14 @@ export class PrismaUserRepository implements IUserRepository {
       include: { wallet: { select: { diamonds: true, beans: true } } },
     });
     if (!user) throw new NotFoundError('User not found');
+    if (user.isBanned === true) {
+      throw new ForbiddenError('Your account has been permanently suspended.');
+    }
+    if (user.suspendedUntil && user.suspendedUntil > new Date()) {
+      throw new ForbiddenError(
+        `Your account is suspended until ${user.suspendedUntil.toISOString()}.`,
+      );
+    }
     return this.toProfileEntity(user);
   }
 

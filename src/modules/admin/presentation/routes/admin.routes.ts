@@ -13,16 +13,20 @@ import { AdminController } from '../controllers/admin.controller';
 import {
   adminResellerActionNoteSchema,
   adminWithdrawActionNoteSchema,
+  banAdminUserSchema,
   createAdminOfferSchema,
   createAdminTopUpPackageSchema,
   listAdminOffersQuerySchema,
   listAdminResellersQuerySchema,
   listAdminTopUpOrdersQuerySchema,
   listAdminTopUpPackagesQuerySchema,
+  listAdminUsersQuerySchema,
   listAdminWithdrawsQuerySchema,
   rejectAdminTopUpOrderSchema,
   updateAdminOfferSchema,
   updateAdminTopUpPackageSchema,
+  updateAdminUserRoleSchema,
+  updateAdminUserVipSchema,
   updateAdminWithdrawConfigSchema,
   upsertAdminPaymentMethodSchema,
 } from '../validators/admin.validator';
@@ -37,6 +41,7 @@ export function createAdminRoutes(
   const orderParams = objectIdParamSchema('orderId');
   const withdrawParams = objectIdParamSchema('withdrawId');
   const resellerParams = objectIdParamSchema('applicationId');
+  const userParams = objectIdParamSchema('userId');
 
   router.use(
     authMiddleware,
@@ -149,6 +154,37 @@ export function createAdminRoutes(
     '/resellers/:applicationId/reject',
     validateRequest({ params: resellerParams, body: adminResellerActionNoteSchema }),
     asyncHandler(controller.rejectReseller),
+  );
+
+  router.get(
+    '/users',
+    validateRequest({ query: listAdminUsersQuerySchema }),
+    asyncHandler(controller.listUsers),
+  );
+  router.get(
+    '/users/:userId',
+    validateRequest({ params: userParams }),
+    asyncHandler(controller.getUserDetail),
+  );
+  router.post(
+    '/users/:userId/ban',
+    validateRequest({ params: userParams, body: banAdminUserSchema }),
+    asyncHandler(controller.banUser),
+  );
+  router.post(
+    '/users/:userId/unban',
+    validateRequest({ params: userParams }),
+    asyncHandler(controller.unbanUser),
+  );
+  router.patch(
+    '/users/:userId/role',
+    validateRequest({ params: userParams, body: updateAdminUserRoleSchema }),
+    asyncHandler(controller.updateUserRole),
+  );
+  router.patch(
+    '/users/:userId/vip',
+    validateRequest({ params: userParams, body: updateAdminUserVipSchema }),
+    asyncHandler(controller.updateUserVip),
   );
 
   return router;

@@ -3,6 +3,7 @@ import {
   ResellerStatus,
   TopUpCategory,
   TopUpStatus,
+  UserRole,
   WithdrawStatus,
 } from '@prisma/client';
 import { z } from 'zod';
@@ -106,4 +107,27 @@ export const listAdminResellersQuerySchema = z.object({
 
 export const adminResellerActionNoteSchema = z.object({
   adminNote: z.string().trim().max(240).optional(),
+});
+
+export const listAdminUsersQuerySchema = z.object({
+  status: z.enum(['all', 'active', 'suspended', 'banned']).optional(),
+  role: z.nativeEnum(UserRole).optional(),
+  search: z.string().trim().max(100).optional(),
+  page: z.coerce.number().int().min(1).optional(),
+  limit: z.coerce.number().int().min(1).max(100).optional(),
+});
+
+export const banAdminUserSchema = z.object({
+  permanent: z.boolean().optional(),
+  durationHours: z.coerce.number().positive().max(8760).optional(),
+  reason: z.string().trim().max(240).optional(),
+});
+
+export const updateAdminUserRoleSchema = z.object({
+  role: z.nativeEnum(UserRole),
+});
+
+export const updateAdminUserVipSchema = z.object({
+  isVip: z.boolean(),
+  vipTier: z.string().trim().max(40).nullable().optional(),
 });

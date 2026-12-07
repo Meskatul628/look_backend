@@ -25,6 +25,14 @@ import {
   ListAdminResellersResult,
 } from '../entities/admin-reseller.entity';
 import {
+  AdminUserEntity,
+  BanAdminUserInput,
+  ListAdminUsersFilter,
+  ListAdminUsersResult,
+  UpdateAdminUserVipInput,
+} from '../entities/admin-user.entity';
+import { UserRole } from '@prisma/client';
+import {
   AdminWithdrawConfigEntity,
   AdminWithdrawRequestEntity,
   ListAdminWithdrawsFilter,
@@ -222,5 +230,56 @@ export class AdminService {
       application: updated,
     });
     return updated;
+  }
+
+  listUsers(filter?: ListAdminUsersFilter): Promise<ListAdminUsersResult> {
+    return this.repo.listUsers(filter);
+  }
+
+  getUserDetail(userId: string): Promise<AdminUserEntity> {
+    return this.repo.getUserDetail(userId);
+  }
+
+  async banUser(
+    targetUserId: string,
+    actorUserId: string,
+    input: BanAdminUserInput,
+  ): Promise<AdminUserEntity> {
+    const updated = await this.repo.banUser(targetUserId, actorUserId, input);
+    this.realtime.emitToUser(updated.id, SocketEvents.USER_ACCOUNT_UPDATED, {
+      action: updated.isBanned ? 'banned' : 'suspended',
+      isBanned: updated.isBanned,
+      suspendedUntil: updated.suspendedUntil,
+      reason: input.reason?.trim() || null,
+    });
+    return updated;
+  }
+
+  async unbanUser(targetUserId: string): Promise<AdminUserEntity> {
+    const updated = await this.repo.unbanUser(targetUserId);
+    this.realtime.emitToUser(updated.id, SocketEvents.USER_ACCOUNT_UPDATED, {
+      action: 'unbanned',
+      isBanned: false,
+      suspendedUntil: null,
+    });
+    return updated;
+  }
+
+  async updateUserRole(
+    targetUserId: string,
+    actorUserId: string,
+    role: UserRole,
+  ): Promise<AdminUserEntity> {
+    const updated = await this.repo.updateUserRole(targetUserId, actorUserId, role);
+    this.realtime.emitToUser(updated.id, SocketEvents.RESELLER_STATUS_UPDATED, {
+      action: updated.role === UserRole.RESELLER ? 'approved' : 'updated',
+      status: updated.role === UserRole.RESELLER ? 'approved' : 'updated',
+      role: updated.role,
+    });
+    return updated;
+  }
+
+  updateUserVip(targetUserId: string, input: UpdateAdminUserVipInput): Promise<AdminUserEntity> {
+    return this.repo.updateUserVip(targetUserId, input);
   }
 }

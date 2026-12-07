@@ -1,3 +1,4 @@
+import { UserRole } from '@prisma/client';
 import {
   AdminOfferEntity,
   CreateAdminOfferInput,
@@ -22,6 +23,13 @@ import {
   ListAdminResellersFilter,
   ListAdminResellersResult,
 } from '../entities/admin-reseller.entity';
+import {
+  AdminUserEntity,
+  BanAdminUserInput,
+  ListAdminUsersFilter,
+  ListAdminUsersResult,
+  UpdateAdminUserVipInput,
+} from '../entities/admin-user.entity';
 import {
   AdminWithdrawConfigEntity,
   AdminWithdrawRequestEntity,
@@ -68,4 +76,19 @@ export interface IAdminRepository {
     applicationId: string,
     adminNote?: string,
   ): Promise<AdminResellerApplicationEntity>;
+
+  listUsers(filter?: ListAdminUsersFilter): Promise<ListAdminUsersResult>;
+  getUserDetail(userId: string): Promise<AdminUserEntity>;
+  banUser(
+    targetUserId: string,
+    actorUserId: string,
+    input: BanAdminUserInput,
+  ): Promise<AdminUserEntity>;
+  unbanUser(targetUserId: string): Promise<AdminUserEntity>;
+  updateUserRole(
+    targetUserId: string,
+    actorUserId: string,
+    role: UserRole,
+  ): Promise<AdminUserEntity>;
+  updateUserVip(targetUserId: string, input: UpdateAdminUserVipInput): Promise<AdminUserEntity>;
 }
