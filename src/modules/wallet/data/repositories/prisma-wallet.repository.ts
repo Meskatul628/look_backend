@@ -17,6 +17,7 @@ import {
   createWithdrawOrderRecord,
   executeSendGift,
   getGiftCatalogItems,
+  getWithdrawConfig as loadWithdrawConfig,
   listUserWithdrawRequests,
 } from './prisma-wallet-economy.helper';
 import {
@@ -103,6 +104,10 @@ export class PrismaWalletRepository implements IWalletRepository {
 
   async listWithdrawRequests(userId: string, page?: number, limit?: number): Promise<unknown[]> {
     return listUserWithdrawRequests(this.prisma, userId, page, limit);
+  }
+
+  async getWithdrawConfig(): Promise<unknown> {
+    return loadWithdrawConfig(this.prisma);
   }
 
   async getMyLevelProgress(userId: string): Promise<unknown> {

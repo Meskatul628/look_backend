@@ -1,4 +1,4 @@
-import { PaymentMethod, TopUpCategory, TopUpStatus } from '@prisma/client';
+import { PaymentMethod, TopUpCategory, TopUpStatus, WithdrawStatus } from '@prisma/client';
 import { z } from 'zod';
 
 const hexColorRegex = /^#[0-9A-Fa-f]{6}$/;
@@ -71,4 +71,22 @@ export const listAdminTopUpOrdersQuerySchema = z.object({
 
 export const rejectAdminTopUpOrderSchema = z.object({
   reason: z.string().trim().min(2).max(200).optional(),
+});
+
+export const updateAdminWithdrawConfigSchema = z.object({
+  beansPerUnit: z.number().int().positive('Points/Beans per unit must be positive').max(10_000_000),
+  bdtPerUnit: z.number().positive('BDT per unit must be positive').max(10_000_000),
+  minWithdrawBeans: z.number().int().positive('Minimum beans must be positive').max(10_000_000).optional(),
+  presetAmounts: z.array(z.number().int().positive()).min(1).max(8).optional(),
+});
+
+export const listAdminWithdrawsQuerySchema = z.object({
+  status: z.nativeEnum(WithdrawStatus).optional(),
+  search: z.string().trim().max(100).optional(),
+  page: z.coerce.number().int().min(1).optional(),
+  limit: z.coerce.number().int().min(1).max(100).optional(),
+});
+
+export const adminWithdrawActionNoteSchema = z.object({
+  adminNote: z.string().trim().max(240).optional(),
 });

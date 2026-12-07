@@ -11,14 +11,17 @@ import { asyncHandler } from '@core/utils/async-handler';
 import { objectIdParamSchema } from '@core/validators/common.validator';
 import { AdminController } from '../controllers/admin.controller';
 import {
+  adminWithdrawActionNoteSchema,
   createAdminOfferSchema,
   createAdminTopUpPackageSchema,
   listAdminOffersQuerySchema,
   listAdminTopUpOrdersQuerySchema,
   listAdminTopUpPackagesQuerySchema,
+  listAdminWithdrawsQuerySchema,
   rejectAdminTopUpOrderSchema,
   updateAdminOfferSchema,
   updateAdminTopUpPackageSchema,
+  updateAdminWithdrawConfigSchema,
   upsertAdminPaymentMethodSchema,
 } from '../validators/admin.validator';
 
@@ -30,6 +33,7 @@ export function createAdminRoutes(
   const offerParams = objectIdParamSchema('offerId');
   const packageParams = objectIdParamSchema('packageId');
   const orderParams = objectIdParamSchema('orderId');
+  const withdrawParams = objectIdParamSchema('withdrawId');
 
   router.use(
     authMiddleware,
@@ -99,6 +103,33 @@ export function createAdminRoutes(
     '/topup/orders/:orderId/reject',
     validateRequest({ params: orderParams, body: rejectAdminTopUpOrderSchema }),
     asyncHandler(controller.rejectTopUpOrder),
+  );
+
+  router.get('/withdraws/config', asyncHandler(controller.getWithdrawConfig));
+  router.put(
+    '/withdraws/config',
+    validateRequest({ body: updateAdminWithdrawConfigSchema }),
+    asyncHandler(controller.updateWithdrawConfig),
+  );
+  router.get(
+    '/withdraws',
+    validateRequest({ query: listAdminWithdrawsQuerySchema }),
+    asyncHandler(controller.listWithdraws),
+  );
+  router.post(
+    '/withdraws/:withdrawId/approve',
+    validateRequest({ params: withdrawParams, body: adminWithdrawActionNoteSchema }),
+    asyncHandler(controller.approveWithdraw),
+  );
+  router.post(
+    '/withdraws/:withdrawId/pay',
+    validateRequest({ params: withdrawParams, body: adminWithdrawActionNoteSchema }),
+    asyncHandler(controller.payWithdraw),
+  );
+  router.post(
+    '/withdraws/:withdrawId/reject',
+    validateRequest({ params: withdrawParams, body: adminWithdrawActionNoteSchema }),
+    asyncHandler(controller.rejectWithdraw),
   );
 
   return router;

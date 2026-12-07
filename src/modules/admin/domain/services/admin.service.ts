@@ -19,6 +19,13 @@ import {
   ListAdminTopUpOrdersResult,
   UpsertAdminPaymentMethodInput,
 } from '../entities/admin-topup-payment.entity';
+import {
+  AdminWithdrawConfigEntity,
+  AdminWithdrawRequestEntity,
+  ListAdminWithdrawsFilter,
+  ListAdminWithdrawsResult,
+  UpdateAdminWithdrawConfigInput,
+} from '../entities/admin-withdraw.entity';
 import { IAdminRepository } from '../repositories/admin.repository';
 
 export class AdminService {
@@ -125,6 +132,55 @@ export class AdminService {
     this.realtime.emitToUser(updated.userId, SocketEvents.TOPUP_ORDER_UPDATED, {
       action: 'rejected',
       order: updated,
+    });
+    return updated;
+  }
+
+  getWithdrawConfig(): Promise<AdminWithdrawConfigEntity> {
+    return this.repo.getWithdrawConfig();
+  }
+
+  async updateWithdrawConfig(
+    input: UpdateAdminWithdrawConfigInput,
+  ): Promise<AdminWithdrawConfigEntity> {
+    const updated = await this.repo.updateWithdrawConfig(input);
+    this.realtime.broadcast(SocketEvents.WITHDRAW_CONFIG_UPDATED, updated);
+    return updated;
+  }
+
+  listWithdraws(filter?: ListAdminWithdrawsFilter): Promise<ListAdminWithdrawsResult> {
+    return this.repo.listWithdraws(filter);
+  }
+
+  async approveWithdraw(
+    withdrawId: string,
+    adminNote?: string,
+  ): Promise<AdminWithdrawRequestEntity> {
+    const updated = await this.repo.approveWithdraw(withdrawId, adminNote);
+    this.realtime.emitToUser(updated.userId, SocketEvents.WITHDRAW_REQUEST_UPDATED, {
+      action: 'approved',
+      request: updated,
+    });
+    return updated;
+  }
+
+  async payWithdraw(withdrawId: string, adminNote?: string): Promise<AdminWithdrawRequestEntity> {
+    const updated = await this.repo.payWithdraw(withdrawId, adminNote);
+    this.realtime.emitToUser(updated.userId, SocketEvents.WITHDRAW_REQUEST_UPDATED, {
+      action: 'paid',
+      request: updated,
+    });
+    return updated;
+  }
+
+  async rejectWithdraw(
+    withdrawId: string,
+    adminNote?: string,
+  ): Promise<AdminWithdrawRequestEntity> {
+    const updated = await this.repo.rejectWithdraw(withdrawId, adminNote);
+    this.realtime.emitToUser(updated.userId, SocketEvents.WITHDRAW_REQUEST_UPDATED, {
+      action: 'rejected',
+      request: updated,
     });
     return updated;
   }

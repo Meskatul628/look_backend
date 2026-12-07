@@ -49,6 +49,7 @@ export function createWalletRoutes(controller: WalletController): Router {
     asyncHandler(controller.sendGift),
   );
 
+  router.get('/withdraw/config', asyncHandler(controller.getWithdrawConfig));
   router.post(
     '/withdraw/requests',
     validateRequest({ body: createWithdrawSchema }),

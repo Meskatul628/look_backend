@@ -12,6 +12,8 @@ export const SocketEvents = {
   TOPUP_PACKAGES_UPDATED: 'topup:packages_updated',
   TOPUP_CONFIG_UPDATED: 'topup:config_updated',
   TOPUP_ORDER_UPDATED: 'topup:order_updated',
+  WITHDRAW_CONFIG_UPDATED: 'withdraw:config_updated',
+  WITHDRAW_REQUEST_UPDATED: 'withdraw:request_updated',
   LIVE_JOIN: 'live:join',
   LIVE_LEAVE: 'live:leave',
   LIVE_COMMENT: 'live:comment',

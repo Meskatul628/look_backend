@@ -9,7 +9,7 @@ import { loadLevelRules, resolveLevelAfterConsumption } from '@core/utils/level-
 import { assertNotBlocked } from '@core/utils/user-block';
 import { OBJECT_ID_REGEX } from '@core/validators/common.validator';
 import { CreateWithdrawInput, SendGiftInput } from '../../domain/entities/wallet.entity';
-import { assertValidObjectId, maskAccountNumber } from './prisma-wallet-topup.helper';
+import { assertValidObjectId } from './prisma-wallet-topup.helper';
 
 export async function getGiftCatalogItems(prisma: PrismaClient, tab?: string) {
   const existing = await prisma.giftCatalogItem.count();
@@ -203,18 +203,81 @@ export async function executeSendGift(
   return result;
 }
 
-export async function createWithdrawOrderRecord(prisma: PrismaClient, input: CreateWithdrawInput) {
-  const userId = assertValidObjectId(input.userId, 'userId');
-  if (input.beansAmount < EconomyConstants.MIN_WITHDRAW_BEANS) {
-    throw new BadRequestError(`Minimum ${EconomyConstants.MIN_WITHDRAW_BEANS} beans required`);
+export interface ResolvedWithdrawConfig {
+  id: string;
+  beansPerUnit: number;
+  bdtPerUnit: number;
+  minWithdrawBeans: number;
+  presetAmounts: number[];
+  updatedAt: string;
+}
+
+export const DEFAULT_WITHDRAW_PRESETS = [1000, 5000, 10000, 50000];
+
+export async function getWithdrawConfig(prisma: PrismaClient): Promise<ResolvedWithdrawConfig> {
+  const delegate = (prisma as unknown as {
+    withdrawConfig?: {
+      findUnique: PrismaClient['withdrawConfig']['findUnique'];
+      create: PrismaClient['withdrawConfig']['create'];
+    };
+  }).withdrawConfig;
+
+  if (!delegate) {
+    return {
+      id: 'default',
+      beansPerUnit: EconomyConstants.BEANS_PER_TEN_BDT,
+      bdtPerUnit: EconomyConstants.BDT_PER_HUNDRED_BEANS,
+      minWithdrawBeans: EconomyConstants.MIN_WITHDRAW_BEANS,
+      presetAmounts: [...DEFAULT_WITHDRAW_PRESETS],
+      updatedAt: new Date(0).toISOString(),
+    };
   }
 
-  const bdtAmount = Number(
-    (
-      (input.beansAmount / EconomyConstants.BEANS_PER_TEN_BDT) *
-      EconomyConstants.BDT_PER_HUNDRED_BEANS
-    ).toFixed(2),
-  );
+  let cfg = await delegate.findUnique({ where: { key: 'default' } });
+  if (!cfg) {
+    cfg = await delegate
+      .create({
+        data: {
+          key: 'default',
+          beansPerUnit: EconomyConstants.BEANS_PER_TEN_BDT,
+          bdtPerUnit: EconomyConstants.BDT_PER_HUNDRED_BEANS,
+          minWithdrawBeans: EconomyConstants.MIN_WITHDRAW_BEANS,
+          presetAmounts: [...DEFAULT_WITHDRAW_PRESETS],
+        },
+      })
+      .catch(async () => delegate.findUnique({ where: { key: 'default' } }));
+  }
+
+  if (!cfg) {
+    return {
+      id: 'default',
+      beansPerUnit: EconomyConstants.BEANS_PER_TEN_BDT,
+      bdtPerUnit: EconomyConstants.BDT_PER_HUNDRED_BEANS,
+      minWithdrawBeans: EconomyConstants.MIN_WITHDRAW_BEANS,
+      presetAmounts: [...DEFAULT_WITHDRAW_PRESETS],
+      updatedAt: new Date().toISOString(),
+    };
+  }
+
+  return {
+    id: cfg.id,
+    beansPerUnit: cfg.beansPerUnit,
+    bdtPerUnit: cfg.bdtPerUnit,
+    minWithdrawBeans: cfg.minWithdrawBeans,
+    presetAmounts:
+      cfg.presetAmounts.length > 0 ? cfg.presetAmounts : [...DEFAULT_WITHDRAW_PRESETS],
+    updatedAt: cfg.updatedAt.toISOString(),
+  };
+}
+
+export async function createWithdrawOrderRecord(prisma: PrismaClient, input: CreateWithdrawInput) {
+  const userId = assertValidObjectId(input.userId, 'userId');
+  const cfg = await getWithdrawConfig(prisma);
+  if (input.beansAmount < cfg.minWithdrawBeans) {
+    throw new BadRequestError(`Minimum ${cfg.minWithdrawBeans} beans required`);
+  }
+
+  const bdtAmount = Number(((input.beansAmount / cfg.beansPerUnit) * cfg.bdtPerUnit).toFixed(2));
 
   return prisma.$transaction(async (tx) => {
     const user = await tx.user.findUnique({
@@ -239,7 +302,7 @@ export async function createWithdrawOrderRecord(prisma: PrismaClient, input: Cre
         beansAmount: input.beansAmount,
         bdtAmount,
         method: input.method,
-        accountNumber: maskAccountNumber(input.accountNumber),
+        accountNumber: input.accountNumber.trim(),
         status: 'pending',
       },
     });
@@ -276,11 +339,11 @@ export async function listUserWithdrawRequests(
   prisma: PrismaClient,
   userId: string,
   page = 1,
-  limit = 20,
+  limit = 50,
 ) {
   const cleanUserId = assertValidObjectId(userId, 'userId');
   const safePage = Math.max(1, Number.isFinite(page) ? page : 1);
-  const safeLimit = Math.min(50, Math.max(1, Number.isFinite(limit) ? limit : 20));
+  const safeLimit = Math.min(100, Math.max(1, Number.isFinite(limit) ? limit : 50));
 
   const rows = await prisma.withdrawRequest.findMany({
     where: { userId: cleanUserId },

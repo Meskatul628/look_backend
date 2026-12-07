@@ -1,5 +1,4 @@
 import { z } from 'zod';
-import { EconomyConstants } from '@core/constants/economy';
 
 export const createTopUpOrderSchema = z.object({
   packageId: z.string().min(1),
@@ -22,7 +21,7 @@ export const sendGiftSchema = z.object({
 });
 
 export const createWithdrawSchema = z.object({
-  beansAmount: z.number().int().min(EconomyConstants.MIN_WITHDRAW_BEANS),
+  beansAmount: z.number().int().positive(),
   method: z.enum(['bKash', 'Nagad']),
   accountNumber: z.string().trim().min(11).max(20),
 });

@@ -1,4 +1,4 @@
-import { TopUpCategory, TopUpStatus } from '@prisma/client';
+import { TopUpCategory, TopUpStatus, WithdrawStatus } from '@prisma/client';
 import { Request, Response } from 'express';
 import { sendSuccess } from '@core/utils/api-response';
 import { AdminService } from '../../domain/services/admin.service';
@@ -99,5 +99,53 @@ export class AdminController {
   rejectTopUpOrder = async (req: Request, res: Response): Promise<void> => {
     const updated = await this.adminService.rejectTopUpOrder(req.params.orderId, req.body?.reason);
     sendSuccess(res, updated, 'Top-up order rejected');
+  };
+
+  getWithdrawConfig = async (_req: Request, res: Response): Promise<void> => {
+    const cfg = await this.adminService.getWithdrawConfig();
+    sendSuccess(res, cfg);
+  };
+
+  updateWithdrawConfig = async (req: Request, res: Response): Promise<void> => {
+    const cfg = await this.adminService.updateWithdrawConfig(req.body);
+    sendSuccess(res, cfg, 'Withdraw conversion rate updated');
+  };
+
+  listWithdraws = async (req: Request, res: Response): Promise<void> => {
+    const status = req.query.status as WithdrawStatus | undefined;
+    const search = req.query.search as string | undefined;
+    const page = req.query.page ? Number(req.query.page) : undefined;
+    const limit = req.query.limit ? Number(req.query.limit) : undefined;
+    const result = await this.adminService.listWithdraws({
+      ...(status ? { status } : {}),
+      ...(search ? { search } : {}),
+      ...(page ? { page } : {}),
+      ...(limit ? { limit } : {}),
+    });
+    sendSuccess(res, result);
+  };
+
+  approveWithdraw = async (req: Request, res: Response): Promise<void> => {
+    const updated = await this.adminService.approveWithdraw(
+      req.params.withdrawId,
+      req.body?.adminNote,
+    );
+    sendSuccess(res, updated, 'Withdraw request approved');
+  };
+
+  payWithdraw = async (req: Request, res: Response): Promise<void> => {
+    const updated = await this.adminService.payWithdraw(
+      req.params.withdrawId,
+      req.body?.adminNote,
+    );
+    sendSuccess(res, updated, 'Withdraw request marked as paid');
+  };
+
+  rejectWithdraw = async (req: Request, res: Response): Promise<void> => {
+    const updated = await this.adminService.rejectWithdraw(
+      req.params.withdrawId,
+      req.body?.adminNote,
+    );
+    sendSuccess(res, updated, 'Withdraw request rejected and beans refunded');
   };
 }

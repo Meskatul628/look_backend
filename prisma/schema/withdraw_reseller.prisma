@@ -27,6 +27,16 @@ model WithdrawRequest {
   @@index([status])
 }
 
+model WithdrawConfig {
+  id               String   @id @default(auto()) @map("_id") @db.ObjectId
+  key              String   @unique @default("default")
+  beansPerUnit     Int      @default(100)
+  bdtPerUnit       Float    @default(10)
+  minWithdrawBeans Int      @default(100)
+  presetAmounts    Int[]    @default([1000, 5000, 10000, 50000])
+  updatedAt        DateTime @updatedAt
+}
+
 model ResellerApplication {
   id          String         @id @default(auto()) @map("_id") @db.ObjectId
   userId      String         @unique @db.ObjectId

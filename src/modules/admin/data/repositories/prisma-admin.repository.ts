@@ -1,6 +1,10 @@
-import { PrismaClient, TopUpPackage, TopUpStatus } from '@prisma/client';
+import { PaymentMethod, PrismaClient, TopUpPackage, TopUpStatus, WithdrawStatus } from '@prisma/client';
 import { DEFAULT_TOPUP_PACKAGES } from '@core/constants/economy-catalog';
 import { BadRequestError, ConflictError, NotFoundError } from '@core/errors/app-error';
+import {
+  DEFAULT_WITHDRAW_PRESETS,
+  getWithdrawConfig as loadWithdrawConfig,
+} from '@modules/wallet/data/repositories/prisma-wallet-economy.helper';
 import {
   creditTopUpOrderInTx,
   ensureDefaultPaymentConfigs,
@@ -26,6 +30,13 @@ import {
   ListAdminTopUpOrdersResult,
   UpsertAdminPaymentMethodInput,
 } from '../../domain/entities/admin-topup-payment.entity';
+import {
+  AdminWithdrawConfigEntity,
+  AdminWithdrawRequestEntity,
+  ListAdminWithdrawsFilter,
+  ListAdminWithdrawsResult,
+  UpdateAdminWithdrawConfigInput,
+} from '../../domain/entities/admin-withdraw.entity';
 import { IAdminRepository } from '../../domain/repositories/admin.repository';
 
 const OBJECT_ID_REGEX = /^[a-fA-F0-9]{24}$/;
@@ -457,5 +468,240 @@ export class PrismaAdminRepository implements IAdminRepository {
     });
 
     return this.mergeOrderWithUser(updated, user ?? undefined);
+  }
+
+  async getWithdrawConfig(): Promise<AdminWithdrawConfigEntity> {
+    return loadWithdrawConfig(this.prisma);
+  }
+
+  async updateWithdrawConfig(
+    input: UpdateAdminWithdrawConfigInput,
+  ): Promise<AdminWithdrawConfigEntity> {
+    const cleanPresets =
+      input.presetAmounts && input.presetAmounts.length > 0
+        ? input.presetAmounts
+        : [...DEFAULT_WITHDRAW_PRESETS];
+
+    const updated = await this.prisma.withdrawConfig.upsert({
+      where: { key: 'default' },
+      create: {
+        key: 'default',
+        beansPerUnit: input.beansPerUnit,
+        bdtPerUnit: input.bdtPerUnit,
+        minWithdrawBeans: input.minWithdrawBeans ?? 100,
+        presetAmounts: cleanPresets,
+      },
+      update: {
+        beansPerUnit: input.beansPerUnit,
+        bdtPerUnit: input.bdtPerUnit,
+        ...(input.minWithdrawBeans !== undefined
+          ? { minWithdrawBeans: input.minWithdrawBeans }
+          : {}),
+        ...(input.presetAmounts !== undefined ? { presetAmounts: cleanPresets } : {}),
+      },
+    });
+
+    return {
+      id: updated.id,
+      beansPerUnit: updated.beansPerUnit,
+      bdtPerUnit: updated.bdtPerUnit,
+      minWithdrawBeans: updated.minWithdrawBeans,
+      presetAmounts:
+        updated.presetAmounts.length > 0 ? updated.presetAmounts : [...DEFAULT_WITHDRAW_PRESETS],
+      updatedAt: updated.updatedAt.toISOString(),
+    };
+  }
+
+  private mergeWithdrawWithUser(
+    row: {
+      id: string;
+      userId: string;
+      beansAmount: number;
+      bdtAmount: number;
+      method: PaymentMethod;
+      accountNumber: string;
+      status: WithdrawStatus;
+      adminNote: string | null;
+      createdAt: Date;
+      processedAt: Date | null;
+    },
+    user?: { id: string; name: string; displayId: string; email: string | null },
+  ): AdminWithdrawRequestEntity {
+    return {
+      id: row.id,
+      userId: row.userId,
+      userName: user?.name ?? 'Tuki User',
+      userDisplayId: user?.displayId ?? '',
+      userEmail: user?.email ?? null,
+      beansAmount: row.beansAmount,
+      bdtAmount: row.bdtAmount,
+      method: row.method,
+      accountNumber: row.accountNumber,
+      status: row.status,
+      adminNote: row.adminNote,
+      createdAt: row.createdAt.toISOString(),
+      processedAt: row.processedAt?.toISOString() ?? null,
+    };
+  }
+
+  async listWithdraws(filter: ListAdminWithdrawsFilter = {}): Promise<ListAdminWithdrawsResult> {
+    const safePage = Math.max(1, filter.page ?? 1);
+    const safeLimit = Math.min(100, Math.max(1, filter.limit ?? 50));
+    const trimmedSearch = filter.search?.trim();
+
+    const where = {
+      ...(filter.status ? { status: filter.status } : {}),
+      ...(trimmedSearch
+        ? {
+            OR: [
+              { accountNumber: { contains: trimmedSearch, mode: 'insensitive' as const } },
+              { adminNote: { contains: trimmedSearch, mode: 'insensitive' as const } },
+            ],
+          }
+        : {}),
+    };
+
+    const [rows, totalCount, pendingCount, approvedCount, paidCount, rejectedCount] =
+      await Promise.all([
+        this.prisma.withdrawRequest.findMany({
+          where,
+          orderBy: { createdAt: 'desc' },
+          skip: (safePage - 1) * safeLimit,
+          take: safeLimit,
+        }),
+        this.prisma.withdrawRequest.count({ where }),
+        this.prisma.withdrawRequest.count({ where: { status: WithdrawStatus.pending } }),
+        this.prisma.withdrawRequest.count({ where: { status: WithdrawStatus.approved } }),
+        this.prisma.withdrawRequest.count({ where: { status: WithdrawStatus.paid } }),
+        this.prisma.withdrawRequest.count({ where: { status: WithdrawStatus.rejected } }),
+      ]);
+
+    const userIds = [...new Set(rows.map((r) => r.userId))];
+    const users =
+      userIds.length > 0
+        ? await this.prisma.user.findMany({
+            where: { id: { in: userIds } },
+            select: { id: true, name: true, displayId: true, email: true },
+          })
+        : [];
+    const usersById = new Map(users.map((u) => [u.id, u]));
+
+    return {
+      requests: rows.map((r) => this.mergeWithdrawWithUser(r, usersById.get(r.userId))),
+      totalCount,
+      pendingCount,
+      approvedCount,
+      paidCount,
+      rejectedCount,
+    };
+  }
+
+  async approveWithdraw(
+    withdrawId: string,
+    adminNote?: string,
+  ): Promise<AdminWithdrawRequestEntity> {
+    this.assertObjectId(withdrawId, 'withdrawId');
+    const existing = await this.prisma.withdrawRequest.findUnique({ where: { id: withdrawId } });
+    if (!existing) throw new NotFoundError('Withdraw request not found');
+    if (existing.status !== WithdrawStatus.pending) {
+      throw new BadRequestError(`Cannot approve request with status ${existing.status}`);
+    }
+
+    const updated = await this.prisma.withdrawRequest.update({
+      where: { id: withdrawId },
+      data: {
+        status: WithdrawStatus.approved,
+        ...(adminNote?.trim() ? { adminNote: adminNote.trim() } : {}),
+        processedAt: new Date(),
+      },
+    });
+    const user = await this.prisma.user.findUnique({
+      where: { id: updated.userId },
+      select: { id: true, name: true, displayId: true, email: true },
+    });
+    return this.mergeWithdrawWithUser(updated, user ?? undefined);
+  }
+
+  async payWithdraw(
+    withdrawId: string,
+    adminNote?: string,
+  ): Promise<AdminWithdrawRequestEntity> {
+    this.assertObjectId(withdrawId, 'withdrawId');
+    const existing = await this.prisma.withdrawRequest.findUnique({ where: { id: withdrawId } });
+    if (!existing) throw new NotFoundError('Withdraw request not found');
+    if (
+      existing.status !== WithdrawStatus.pending &&
+      existing.status !== WithdrawStatus.approved
+    ) {
+      throw new BadRequestError(`Cannot mark paid for status ${existing.status}`);
+    }
+
+    const updated = await this.prisma.withdrawRequest.update({
+      where: { id: withdrawId },
+      data: {
+        status: WithdrawStatus.paid,
+        adminNote: adminNote?.trim() || existing.adminNote || 'Paid by Admin',
+        processedAt: new Date(),
+      },
+    });
+    const user = await this.prisma.user.findUnique({
+      where: { id: updated.userId },
+      select: { id: true, name: true, displayId: true, email: true },
+    });
+    return this.mergeWithdrawWithUser(updated, user ?? undefined);
+  }
+
+  async rejectWithdraw(
+    withdrawId: string,
+    adminNote?: string,
+  ): Promise<AdminWithdrawRequestEntity> {
+    this.assertObjectId(withdrawId, 'withdrawId');
+
+    const result = await this.prisma.$transaction(async (tx) => {
+      const existing = await tx.withdrawRequest.findUnique({ where: { id: withdrawId } });
+      if (!existing) throw new NotFoundError('Withdraw request not found');
+      if (
+        existing.status !== WithdrawStatus.pending &&
+        existing.status !== WithdrawStatus.approved
+      ) {
+        throw new BadRequestError(`Cannot reject request with status ${existing.status}`);
+      }
+
+      const updated = await tx.withdrawRequest.update({
+        where: { id: withdrawId },
+        data: {
+          status: WithdrawStatus.rejected,
+          adminNote: adminNote?.trim() || 'Rejected by Admin — Beans refunded',
+          processedAt: new Date(),
+        },
+      });
+
+      const refundedWallet = await tx.wallet.upsert({
+        where: { userId: existing.userId },
+        update: { beans: { increment: existing.beansAmount } },
+        create: { userId: existing.userId, diamonds: 0, beans: existing.beansAmount },
+      });
+
+      await tx.walletTransaction.create({
+        data: {
+          userId: existing.userId,
+          currency: 'BEANS',
+          type: 'WITHDRAW_REFUND',
+          amount: existing.beansAmount,
+          balanceAfter: refundedWallet.beans,
+          referenceId: existing.id,
+          note: updated.adminNote ?? 'Withdraw rejected — beans refunded',
+        },
+      });
+
+      const user = await tx.user.findUnique({
+        where: { id: existing.userId },
+        select: { id: true, name: true, displayId: true, email: true },
+      });
+
+      return this.mergeWithdrawWithUser(updated, user ?? undefined);
+    });
+
+    return result;
   }
 }

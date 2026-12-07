@@ -17,6 +17,13 @@ import {
   ListAdminTopUpOrdersResult,
   UpsertAdminPaymentMethodInput,
 } from '../entities/admin-topup-payment.entity';
+import {
+  AdminWithdrawConfigEntity,
+  AdminWithdrawRequestEntity,
+  ListAdminWithdrawsFilter,
+  ListAdminWithdrawsResult,
+  UpdateAdminWithdrawConfigInput,
+} from '../entities/admin-withdraw.entity';
 
 export interface IAdminRepository {
   listOffers(filter?: ListAdminOffersFilter): Promise<AdminOfferEntity[]>;
@@ -39,4 +46,11 @@ export interface IAdminRepository {
   listTopUpOrders(filter?: ListAdminTopUpOrdersFilter): Promise<ListAdminTopUpOrdersResult>;
   approveTopUpOrder(orderId: string): Promise<AdminTopUpOrderEntity>;
   rejectTopUpOrder(orderId: string, reason?: string): Promise<AdminTopUpOrderEntity>;
+
+  getWithdrawConfig(): Promise<AdminWithdrawConfigEntity>;
+  updateWithdrawConfig(input: UpdateAdminWithdrawConfigInput): Promise<AdminWithdrawConfigEntity>;
+  listWithdraws(filter?: ListAdminWithdrawsFilter): Promise<ListAdminWithdrawsResult>;
+  approveWithdraw(withdrawId: string, adminNote?: string): Promise<AdminWithdrawRequestEntity>;
+  payWithdraw(withdrawId: string, adminNote?: string): Promise<AdminWithdrawRequestEntity>;
+  rejectWithdraw(withdrawId: string, adminNote?: string): Promise<AdminWithdrawRequestEntity>;
 }

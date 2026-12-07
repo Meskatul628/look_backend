@@ -21,5 +21,6 @@ export interface IWalletRepository {
   sendGift(input: SendGiftInput): Promise<unknown>;
   createWithdrawRequest(input: CreateWithdrawInput): Promise<unknown>;
   listWithdrawRequests(userId: string, page?: number, limit?: number): Promise<unknown[]>;
+  getWithdrawConfig(): Promise<unknown>;
   getMyLevelProgress(userId: string): Promise<unknown>;
 }

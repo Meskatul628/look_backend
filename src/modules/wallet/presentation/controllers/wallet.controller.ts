@@ -75,8 +75,13 @@ export class WalletController {
 
   listWithdrawRequests = async (req: Request, res: Response): Promise<void> => {
     const page = Number(req.query.page ?? 1);
-    const limit = Number(req.query.limit ?? 20);
+    const limit = Number(req.query.limit ?? 50);
     const data = await this.walletService.listWithdrawRequests(req.user!.sub, page, limit);
+    sendSuccess(res, data);
+  };
+
+  getWithdrawConfig = async (_req: Request, res: Response): Promise<void> => {
+    const data = await this.walletService.getWithdrawConfig();
     sendSuccess(res, data);
   };
 

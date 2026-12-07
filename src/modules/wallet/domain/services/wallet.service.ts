@@ -48,8 +48,12 @@ export class WalletService {
     return this.walletRepo.createWithdrawRequest(input);
   }
 
-  listWithdrawRequests(userId: string, page = 1, limit = 20) {
+  listWithdrawRequests(userId: string, page = 1, limit = 50) {
     return this.walletRepo.listWithdrawRequests(userId, page, limit);
+  }
+
+  getWithdrawConfig() {
+    return this.walletRepo.getWithdrawConfig();
   }
 
   getMyLevelProgress(userId: string) {
