@@ -20,12 +20,37 @@ export interface LevelProgress {
   progress: number;
 }
 
-/** Level rules from the DB, falling back to the built-in table when none are seeded. */
+const LEVEL_RULES_CACHE_TTL_MS = 60 * 1000;
+let cachedLevelRules: LevelRuleConfig[] | null = null;
+let cachedLevelRulesAt = 0;
+
+export function invalidateLevelRulesCache(): void {
+  cachedLevelRules = null;
+  cachedLevelRulesAt = 0;
+}
+
+/** Level rules from the DB (cached 60s in runtime), falling back to the built-in table when none are seeded. */
 export async function loadLevelRules(db: LevelRuleReader): Promise<LevelRuleConfig[]> {
+  const now = Date.now();
+  if (
+    process.env.NODE_ENV !== 'test' &&
+    cachedLevelRules &&
+    now - cachedLevelRulesAt < LEVEL_RULES_CACHE_TTL_MS
+  ) {
+    return cachedLevelRules;
+  }
+
   const dbRules = await db.levelRule.findMany({ orderBy: { level: 'asc' } });
-  return dbRules.length > 0
-    ? dbRules.map((r) => ({ level: r.level, label: r.label, requiredPoints: r.requiredPoints }))
-    : [...DEFAULT_LEVEL_RULES];
+  const resolved =
+    dbRules.length > 0
+      ? dbRules.map((r) => ({ level: r.level, label: r.label, requiredPoints: r.requiredPoints }))
+      : [...DEFAULT_LEVEL_RULES];
+
+  if (process.env.NODE_ENV !== 'test') {
+    cachedLevelRules = resolved;
+    cachedLevelRulesAt = now;
+  }
+  return resolved;
 }
 
 /** Level points are the larger of lifetime top-up and lifetime consumption. */
