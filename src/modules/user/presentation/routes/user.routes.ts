@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { authMiddleware } from '@core/middleware/auth.middleware';
-import { uploadImage } from '@core/middleware/upload.middleware';
+import { enforceTotalUploadSize, uploadImage } from '@core/middleware/upload.middleware';
 import { validateRequest } from '@core/middleware/validate.middleware';
 import { asyncHandler } from '@core/utils/async-handler';
 import {
@@ -30,6 +30,7 @@ export function createUserRoutes(controller: UserController): Router {
       { name: 'avatar', maxCount: 1 },
       { name: 'cover', maxCount: 1 },
     ]),
+    enforceTotalUploadSize(),
     validateRequest({ body: updateProfileSchema }),
     asyncHandler(controller.updateMyProfile),
   );

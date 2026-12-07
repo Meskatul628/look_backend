@@ -3,6 +3,7 @@ export interface StoredFile {
   key: string;
   mimeType: string;
   size: number;
+  thumbnail?: string;
 }
 
 export interface IStorageProvider {

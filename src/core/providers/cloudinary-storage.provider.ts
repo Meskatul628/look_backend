@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { env } from '../config/env';
 import { IStorageProvider, StoredFile } from '../interfaces/storage-provider';
+import { optimizeUploadMedia } from '../utils/media-optimizer';
 
 export interface CloudinaryStorageConfig {
   cloudName?: string;
@@ -16,6 +17,7 @@ interface CloudinaryTarget {
 
 /**
  * Cloudinary object storage adapter implemented with native fetch + SHA-1 request signing.
+ * Compresses images locally with sharp before upload and serves CDN-optimized delivery URLs.
  */
 export class CloudinaryStorageProvider implements IStorageProvider {
   private readonly cloudName: string;
@@ -45,30 +47,43 @@ export class CloudinaryStorageProvider implements IStorageProvider {
     mimeType: string;
     folder: string;
   }): Promise<StoredFile> {
+    const optimized = await optimizeUploadMedia(params);
+
     const safeFolder = params.folder
       .replace(/[^a-zA-Z0-9_/-]/g, '')
       .replace(/^\/+|\/+$/g, '');
     const targetFolder = [this.folderPrefix, safeFolder].filter(Boolean).join('/');
     const publicId = `${Date.now()}-${crypto.randomUUID()}`;
     const timestamp = String(Math.floor(Date.now() / 1000));
+    const isVideo = optimized.mimeType.startsWith('video/');
 
     const signedParams: Record<string, string> = {
       public_id: publicId,
       timestamp,
       ...(targetFolder ? { folder: targetFolder } : {}),
+      ...(isVideo
+        ? {
+            eager: 'f_mp4,vc_auto,q_auto:good,w_720,c_limit|so_0,f_jpg,q_auto,w_720,c_limit',
+            eager_async: 'true',
+          }
+        : {}),
     };
     const signature = this.signParams(signedParams);
 
     const form = new FormData();
-    const blob = new Blob([new Uint8Array(params.buffer)], {
-      type: params.mimeType || 'application/octet-stream',
+    const blob = new Blob([new Uint8Array(optimized.buffer)], {
+      type: optimized.mimeType || 'application/octet-stream',
     });
-    form.append('file', blob, params.originalName || `${publicId}.bin`);
+    form.append('file', blob, optimized.originalName || `${publicId}.bin`);
     form.append('api_key', this.apiKey);
     form.append('timestamp', timestamp);
     form.append('public_id', publicId);
     if (targetFolder) {
       form.append('folder', targetFolder);
+    }
+    if (isVideo) {
+      form.append('eager', signedParams.eager);
+      form.append('eager_async', signedParams.eager_async);
     }
     form.append('signature', signature);
 
@@ -97,12 +112,17 @@ export class CloudinaryStorageProvider implements IStorageProvider {
       throw new Error('Cloudinary upload succeeded without secure_url or public_id');
     }
 
-    const resourceType = payload.resource_type || 'image';
+    const resourceType = payload.resource_type || (isVideo ? 'video' : 'image');
+    const optimizedUrl = this.buildDeliveryUrl(secureUrl, resourceType, safeFolder);
+    const thumbnail =
+      resourceType === 'video' ? this.buildVideoThumbnailUrl(secureUrl) : undefined;
+
     return {
       key: `${resourceType}:${uploadedPublicId}`,
-      url: secureUrl,
-      mimeType: params.mimeType,
-      size: payload.bytes ?? params.buffer.length,
+      url: optimizedUrl,
+      mimeType: optimized.mimeType,
+      size: payload.bytes ?? optimized.buffer.length,
+      ...(thumbnail ? { thumbnail } : {}),
     };
   }
 
@@ -152,6 +172,34 @@ export class CloudinaryStorageProvider implements IStorageProvider {
       .join('&');
 
     return crypto.createHash('sha1').update(`${paramString}${this.apiSecret}`).digest('hex');
+  }
+
+  private buildDeliveryUrl(secureUrl: string, resourceType: string, folder: string): string {
+    const marker = `/${resourceType}/upload/`;
+    const idx = secureUrl.indexOf(marker);
+    if (idx === -1) return secureUrl;
+
+    let transform = '';
+    if (resourceType === 'image') {
+      const maxWidth = folder.toLowerCase().includes('avatar') ? 512 : 1280;
+      transform = `f_auto,q_auto:good,w_${maxWidth},c_limit/`;
+    } else if (resourceType === 'video') {
+      transform = 'f_auto,q_auto:good,vc_auto,w_720,c_limit/';
+    }
+    if (!transform) return secureUrl;
+
+    const prefix = secureUrl.slice(0, idx + marker.length);
+    const suffix = secureUrl.slice(idx + marker.length);
+    return `${prefix}${transform}${suffix}`;
+  }
+
+  private buildVideoThumbnailUrl(secureUrl: string): string | undefined {
+    const marker = '/video/upload/';
+    const idx = secureUrl.indexOf(marker);
+    if (idx === -1) return undefined;
+    const prefix = secureUrl.slice(0, idx + marker.length);
+    const suffix = secureUrl.slice(idx + marker.length).replace(/\.[^./?]+(?:\?.*)?$/, '.jpg');
+    return `${prefix}so_0,f_auto,q_auto,w_720,c_limit/${suffix}`;
   }
 
   private extractTarget(keyOrUrl: string): CloudinaryTarget | null {

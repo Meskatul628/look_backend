@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { authMiddleware } from '@core/middleware/auth.middleware';
-import { uploadMedia } from '@core/middleware/upload.middleware';
+import { enforceTotalUploadSize, uploadMedia } from '@core/middleware/upload.middleware';
 import { validateRequest } from '@core/middleware/validate.middleware';
 import { asyncHandler } from '@core/utils/async-handler';
 import {
@@ -25,6 +25,7 @@ export function createMediaRoutes(controller: MediaController): Router {
   router.post(
     '/posts',
     uploadMedia.array('files', 9),
+    enforceTotalUploadSize(),
     validateRequest({ body: createPostSchema }),
     asyncHandler(controller.createPost),
   );

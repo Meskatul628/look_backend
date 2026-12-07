@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import { env } from '../config/env';
 import { IStorageProvider, StoredFile } from '../interfaces/storage-provider';
+import { optimizeUploadMedia } from '../utils/media-optimizer';
 
 export interface S3StorageConfig {
   bucket?: string;
@@ -70,20 +71,21 @@ export class S3StorageProvider implements IStorageProvider {
     mimeType: string;
     folder: string;
   }): Promise<StoredFile> {
-    const ext = path.extname(params.originalName) || '.bin';
+    const optimized = await optimizeUploadMedia(params);
+    const ext = path.extname(optimized.originalName) || '.bin';
     const fileName = `${Date.now()}-${crypto.randomUUID()}${ext}`;
     const safeFolder = params.folder.replace(/[^a-zA-Z0-9_-]/g, '');
     const key = safeFolder ? `${safeFolder}/${fileName}` : fileName;
 
     const target = this.buildObjectUrl(key);
-    const headers = this.signRequest('PUT', target, params.buffer, {
-      'content-type': params.mimeType,
+    const headers = this.signRequest('PUT', target, optimized.buffer, {
+      'content-type': optimized.mimeType,
     });
 
     const response = await fetch(target.toString(), {
       method: 'PUT',
       headers,
-      body: new Uint8Array(params.buffer),
+      body: new Uint8Array(optimized.buffer),
     });
 
     if (!response.ok) {
@@ -94,8 +96,8 @@ export class S3StorageProvider implements IStorageProvider {
     return {
       key,
       url: `${this.publicBaseUrl}/${key}`,
-      mimeType: params.mimeType,
-      size: params.buffer.length,
+      mimeType: optimized.mimeType,
+      size: optimized.buffer.length,
     };
   }
 

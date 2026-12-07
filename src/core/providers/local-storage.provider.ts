@@ -3,6 +3,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { env } from '../config/env';
 import { IStorageProvider, StoredFile } from '../interfaces/storage-provider';
+import { optimizeUploadMedia } from '../utils/media-optimizer';
 
 export class LocalStorageProvider implements IStorageProvider {
   private readonly baseDir: string;
@@ -17,21 +18,22 @@ export class LocalStorageProvider implements IStorageProvider {
     mimeType: string;
     folder: string;
   }): Promise<StoredFile> {
-    const ext = path.extname(params.originalName) || '.bin';
+    const optimized = await optimizeUploadMedia(params);
+    const ext = path.extname(optimized.originalName) || '.bin';
     const fileName = `${Date.now()}-${crypto.randomUUID()}${ext}`;
     const safeFolder = params.folder.replace(/[^a-zA-Z0-9_-]/g, '');
     const targetDir = path.join(this.baseDir, safeFolder);
 
     await fs.mkdir(targetDir, { recursive: true });
     const fullPath = path.join(targetDir, fileName);
-    await fs.writeFile(fullPath, params.buffer);
+    await fs.writeFile(fullPath, optimized.buffer);
 
     const key = path.posix.join(safeFolder, fileName);
     return {
       key,
       url: `${env.PUBLIC_BASE_URL}/uploads/${key}`,
-      mimeType: params.mimeType,
-      size: params.buffer.length,
+      mimeType: optimized.mimeType,
+      size: optimized.buffer.length,
     };
   }
 

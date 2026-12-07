@@ -1,5 +1,6 @@
 import { NextFunction, Request, Response } from 'express';
 import { Prisma } from '@prisma/client';
+import { MulterError } from 'multer';
 import { ZodError } from 'zod';
 import { env } from '../config/env';
 import { ErrorCodes } from '../constants/error-codes';
@@ -30,6 +31,20 @@ export function errorHandler(err: unknown, req: Request, res: Response, _next: N
         code: ErrorCodes.VALIDATION_ERROR,
         message: 'Validation failed',
         details: err.flatten().fieldErrors,
+      },
+      requestId,
+    });
+    return;
+  }
+
+  if (err instanceof MulterError) {
+    const isTooLarge = err.code === 'LIMIT_FILE_SIZE';
+    res.status(isTooLarge ? 413 : 400).json({
+      success: false,
+      error: {
+        code: ErrorCodes.VALIDATION_ERROR,
+        message: isTooLarge ? 'File size exceeds the 15 MB limit.' : err.message,
+        details: { code: err.code, field: err.field ?? null },
       },
       requestId,
     });

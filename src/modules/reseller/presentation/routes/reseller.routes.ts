@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { authMiddleware } from '@core/middleware/auth.middleware';
-import { uploadImage } from '@core/middleware/upload.middleware';
+import { enforceTotalUploadSize, uploadImage } from '@core/middleware/upload.middleware';
 import { validateRequest } from '@core/middleware/validate.middleware';
 import { asyncHandler } from '@core/utils/async-handler';
 import { ResellerController } from '../controllers/reseller.controller';
@@ -17,6 +17,7 @@ export function createResellerRoutes(controller: ResellerController): Router {
       { name: 'nidFront', maxCount: 1 },
       { name: 'nidBack', maxCount: 1 },
     ]),
+    enforceTotalUploadSize(),
     validateRequest({ body: resellerApplySchema }),
     asyncHandler(controller.apply),
   );

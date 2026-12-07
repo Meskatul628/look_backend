@@ -183,6 +183,7 @@ export class PrismaMediaRepository implements IMediaRepository {
           return {
             url: stored.url,
             isVideo: file.mimeType.startsWith('video/'),
+            ...(stored.thumbnail ? { thumbnail: stored.thumbnail } : {}),
           };
         }),
       );
