@@ -18,6 +18,11 @@ import {
   UpsertAdminPaymentMethodInput,
 } from '../entities/admin-topup-payment.entity';
 import {
+  AdminResellerApplicationEntity,
+  ListAdminResellersFilter,
+  ListAdminResellersResult,
+} from '../entities/admin-reseller.entity';
+import {
   AdminWithdrawConfigEntity,
   AdminWithdrawRequestEntity,
   ListAdminWithdrawsFilter,
@@ -53,4 +58,14 @@ export interface IAdminRepository {
   approveWithdraw(withdrawId: string, adminNote?: string): Promise<AdminWithdrawRequestEntity>;
   payWithdraw(withdrawId: string, adminNote?: string): Promise<AdminWithdrawRequestEntity>;
   rejectWithdraw(withdrawId: string, adminNote?: string): Promise<AdminWithdrawRequestEntity>;
+
+  listResellers(filter?: ListAdminResellersFilter): Promise<ListAdminResellersResult>;
+  approveReseller(
+    applicationId: string,
+    adminNote?: string,
+  ): Promise<AdminResellerApplicationEntity>;
+  rejectReseller(
+    applicationId: string,
+    adminNote?: string,
+  ): Promise<AdminResellerApplicationEntity>;
 }

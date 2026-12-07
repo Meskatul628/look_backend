@@ -11,10 +11,12 @@ import { asyncHandler } from '@core/utils/async-handler';
 import { objectIdParamSchema } from '@core/validators/common.validator';
 import { AdminController } from '../controllers/admin.controller';
 import {
+  adminResellerActionNoteSchema,
   adminWithdrawActionNoteSchema,
   createAdminOfferSchema,
   createAdminTopUpPackageSchema,
   listAdminOffersQuerySchema,
+  listAdminResellersQuerySchema,
   listAdminTopUpOrdersQuerySchema,
   listAdminTopUpPackagesQuerySchema,
   listAdminWithdrawsQuerySchema,
@@ -34,6 +36,7 @@ export function createAdminRoutes(
   const packageParams = objectIdParamSchema('packageId');
   const orderParams = objectIdParamSchema('orderId');
   const withdrawParams = objectIdParamSchema('withdrawId');
+  const resellerParams = objectIdParamSchema('applicationId');
 
   router.use(
     authMiddleware,
@@ -130,6 +133,22 @@ export function createAdminRoutes(
     '/withdraws/:withdrawId/reject',
     validateRequest({ params: withdrawParams, body: adminWithdrawActionNoteSchema }),
     asyncHandler(controller.rejectWithdraw),
+  );
+
+  router.get(
+    '/resellers',
+    validateRequest({ query: listAdminResellersQuerySchema }),
+    asyncHandler(controller.listResellers),
+  );
+  router.post(
+    '/resellers/:applicationId/approve',
+    validateRequest({ params: resellerParams, body: adminResellerActionNoteSchema }),
+    asyncHandler(controller.approveReseller),
+  );
+  router.post(
+    '/resellers/:applicationId/reject',
+    validateRequest({ params: resellerParams, body: adminResellerActionNoteSchema }),
+    asyncHandler(controller.rejectReseller),
   );
 
   return router;

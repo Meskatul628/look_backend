@@ -1,4 +1,10 @@
-import { PaymentMethod, TopUpCategory, TopUpStatus, WithdrawStatus } from '@prisma/client';
+import {
+  PaymentMethod,
+  ResellerStatus,
+  TopUpCategory,
+  TopUpStatus,
+  WithdrawStatus,
+} from '@prisma/client';
 import { z } from 'zod';
 
 const hexColorRegex = /^#[0-9A-Fa-f]{6}$/;
@@ -88,5 +94,16 @@ export const listAdminWithdrawsQuerySchema = z.object({
 });
 
 export const adminWithdrawActionNoteSchema = z.object({
+  adminNote: z.string().trim().max(240).optional(),
+});
+
+export const listAdminResellersQuerySchema = z.object({
+  status: z.nativeEnum(ResellerStatus).optional(),
+  search: z.string().trim().max(100).optional(),
+  page: z.coerce.number().int().min(1).optional(),
+  limit: z.coerce.number().int().min(1).max(100).optional(),
+});
+
+export const adminResellerActionNoteSchema = z.object({
   adminNote: z.string().trim().max(240).optional(),
 });

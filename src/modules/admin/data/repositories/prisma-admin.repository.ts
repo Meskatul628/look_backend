@@ -1,4 +1,13 @@
-import { PaymentMethod, PrismaClient, TopUpPackage, TopUpStatus, WithdrawStatus } from '@prisma/client';
+import {
+  Gender,
+  PaymentMethod,
+  PrismaClient,
+  ResellerStatus,
+  TopUpPackage,
+  TopUpStatus,
+  UserRole,
+  WithdrawStatus,
+} from '@prisma/client';
 import { DEFAULT_TOPUP_PACKAGES } from '@core/constants/economy-catalog';
 import { BadRequestError, ConflictError, NotFoundError } from '@core/errors/app-error';
 import {
@@ -30,6 +39,11 @@ import {
   ListAdminTopUpOrdersResult,
   UpsertAdminPaymentMethodInput,
 } from '../../domain/entities/admin-topup-payment.entity';
+import {
+  AdminResellerApplicationEntity,
+  ListAdminResellersFilter,
+  ListAdminResellersResult,
+} from '../../domain/entities/admin-reseller.entity';
 import {
   AdminWithdrawConfigEntity,
   AdminWithdrawRequestEntity,
@@ -703,5 +717,191 @@ export class PrismaAdminRepository implements IAdminRepository {
     });
 
     return result;
+  }
+
+  private mergeResellerWithUser(
+    app: {
+      id: string;
+      userId: string;
+      fullName: string;
+      phone: string;
+      gender: Gender;
+      dateOfBirth: Date;
+      selfieUrl: string;
+      nidFrontUrl: string;
+      nidBackUrl: string;
+      status: ResellerStatus;
+      adminNote: string | null;
+      createdAt: Date;
+      updatedAt: Date;
+    },
+    user?: { id: string; name: string; displayId: string; email: string | null; role: UserRole },
+  ): AdminResellerApplicationEntity {
+    return {
+      id: app.id,
+      userId: app.userId,
+      userName: user?.name ?? 'Tuki User',
+      userDisplayId: user?.displayId ?? '',
+      userEmail: user?.email ?? null,
+      userRole: user?.role ?? UserRole.USER,
+      fullName: app.fullName,
+      phone: app.phone,
+      gender: app.gender,
+      dateOfBirth: app.dateOfBirth.toISOString(),
+      selfieUrl: app.selfieUrl,
+      nidFrontUrl: app.nidFrontUrl,
+      nidBackUrl: app.nidBackUrl,
+      status: app.status,
+      adminNote: app.adminNote,
+      createdAt: app.createdAt.toISOString(),
+      updatedAt: app.updatedAt.toISOString(),
+    };
+  }
+
+  async listResellers(
+    filter: ListAdminResellersFilter = {},
+  ): Promise<ListAdminResellersResult> {
+    const safePage = Math.max(1, filter.page ?? 1);
+    const safeLimit = Math.min(100, Math.max(1, filter.limit ?? 40));
+    const trimmedSearch = filter.search?.trim();
+
+    let matchedUserIds: string[] = [];
+    if (trimmedSearch) {
+      const matchedUsers = await this.prisma.user.findMany({
+        where: {
+          OR: [
+            { name: { contains: trimmedSearch, mode: 'insensitive' } },
+            { displayId: { contains: trimmedSearch, mode: 'insensitive' } },
+            { email: { contains: trimmedSearch, mode: 'insensitive' } },
+          ],
+        },
+        select: { id: true },
+      });
+      matchedUserIds = matchedUsers.map((u) => u.id);
+    }
+
+    const where = {
+      ...(filter.status ? { status: filter.status } : {}),
+      ...(trimmedSearch
+        ? {
+            OR: [
+              { fullName: { contains: trimmedSearch, mode: 'insensitive' as const } },
+              { phone: { contains: trimmedSearch, mode: 'insensitive' as const } },
+              ...(matchedUserIds.length > 0 ? [{ userId: { in: matchedUserIds } }] : []),
+            ],
+          }
+        : {}),
+    };
+
+    const [rows, totalCount, pendingCount, approvedCount, rejectedCount] = await Promise.all([
+      this.prisma.resellerApplication.findMany({
+        where,
+        orderBy: { createdAt: 'desc' },
+        skip: (safePage - 1) * safeLimit,
+        take: safeLimit,
+      }),
+      this.prisma.resellerApplication.count({ where }),
+      this.prisma.resellerApplication.count({ where: { status: ResellerStatus.pending } }),
+      this.prisma.resellerApplication.count({ where: { status: ResellerStatus.approved } }),
+      this.prisma.resellerApplication.count({ where: { status: ResellerStatus.rejected } }),
+    ]);
+
+    const userIds = [...new Set(rows.map((r) => r.userId))];
+    const users =
+      userIds.length > 0
+        ? await this.prisma.user.findMany({
+            where: { id: { in: userIds } },
+            select: { id: true, name: true, displayId: true, email: true, role: true },
+          })
+        : [];
+    const usersById = new Map(users.map((u) => [u.id, u]));
+
+    return {
+      applications: rows.map((r) => this.mergeResellerWithUser(r, usersById.get(r.userId))),
+      totalCount,
+      pendingCount,
+      approvedCount,
+      rejectedCount,
+    };
+  }
+
+  async approveReseller(
+    applicationId: string,
+    adminNote?: string,
+  ): Promise<AdminResellerApplicationEntity> {
+    this.assertObjectId(applicationId, 'applicationId');
+
+    return this.prisma.$transaction(async (tx) => {
+      const existing = await tx.resellerApplication.findUnique({ where: { id: applicationId } });
+      if (!existing) throw new NotFoundError('Reseller application not found');
+      if (existing.status === ResellerStatus.approved) {
+        throw new BadRequestError('Reseller application is already approved');
+      }
+
+      const existingUser = await tx.user.findUnique({
+        where: { id: existing.userId },
+        select: { id: true, name: true, displayId: true, email: true, role: true },
+      });
+      if (!existingUser) throw new NotFoundError('Applicant user not found');
+
+      const updatedApp = await tx.resellerApplication.update({
+        where: { id: applicationId },
+        data: {
+          status: ResellerStatus.approved,
+          adminNote: adminNote?.trim() || 'Approved by Admin',
+        },
+      });
+
+      const updatedUser =
+        existingUser.role === UserRole.ADMIN
+          ? existingUser
+          : await tx.user.update({
+              where: { id: existing.userId },
+              data: { role: UserRole.RESELLER },
+              select: { id: true, name: true, displayId: true, email: true, role: true },
+            });
+
+      return this.mergeResellerWithUser(updatedApp, updatedUser);
+    });
+  }
+
+  async rejectReseller(
+    applicationId: string,
+    adminNote?: string,
+  ): Promise<AdminResellerApplicationEntity> {
+    this.assertObjectId(applicationId, 'applicationId');
+
+    return this.prisma.$transaction(async (tx) => {
+      const existing = await tx.resellerApplication.findUnique({ where: { id: applicationId } });
+      if (!existing) throw new NotFoundError('Reseller application not found');
+      if (existing.status === ResellerStatus.rejected) {
+        throw new BadRequestError('Reseller application is already rejected');
+      }
+
+      const existingUser = await tx.user.findUnique({
+        where: { id: existing.userId },
+        select: { id: true, name: true, displayId: true, email: true, role: true },
+      });
+      if (!existingUser) throw new NotFoundError('Applicant user not found');
+
+      const updatedApp = await tx.resellerApplication.update({
+        where: { id: applicationId },
+        data: {
+          status: ResellerStatus.rejected,
+          adminNote: adminNote?.trim() || 'Cancelled by Admin',
+        },
+      });
+
+      const updatedUser =
+        existingUser.role === UserRole.RESELLER
+          ? await tx.user.update({
+              where: { id: existing.userId },
+              data: { role: UserRole.USER },
+              select: { id: true, name: true, displayId: true, email: true, role: true },
+            })
+          : existingUser;
+
+      return this.mergeResellerWithUser(updatedApp, updatedUser);
+    });
   }
 }

@@ -47,6 +47,7 @@ export class PrismaUserRepository implements IUserRepository {
     followingCount: number;
     likesCount: number;
     referralCode: string;
+    role?: string;
     wallet: { diamonds: number; beans: number } | null;
   }): UserProfileEntity {
     return {
@@ -69,6 +70,7 @@ export class PrismaUserRepository implements IUserRepository {
       followingCount: user.followingCount,
       likesCount: user.likesCount,
       referralCode: user.referralCode,
+      role: user.role ?? 'USER',
       diamonds: user.wallet?.diamonds ?? 0,
       beans: user.wallet?.beans ?? 0,
     };

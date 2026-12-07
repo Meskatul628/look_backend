@@ -1,4 +1,4 @@
-import { TopUpCategory, TopUpStatus, WithdrawStatus } from '@prisma/client';
+import { ResellerStatus, TopUpCategory, TopUpStatus, WithdrawStatus } from '@prisma/client';
 import { Request, Response } from 'express';
 import { sendSuccess } from '@core/utils/api-response';
 import { AdminService } from '../../domain/services/admin.service';
@@ -147,5 +147,36 @@ export class AdminController {
       req.body?.adminNote,
     );
     sendSuccess(res, updated, 'Withdraw request rejected and beans refunded');
+  };
+
+  listResellers = async (req: Request, res: Response): Promise<void> => {
+    const status = req.query.status as ResellerStatus | undefined;
+    const search = req.query.search as string | undefined;
+    const page = req.query.page ? Number(req.query.page) : undefined;
+    const limit = req.query.limit ? Number(req.query.limit) : undefined;
+
+    const result = await this.adminService.listResellers({
+      ...(status ? { status } : {}),
+      ...(search ? { search } : {}),
+      ...(page ? { page } : {}),
+      ...(limit ? { limit } : {}),
+    });
+    sendSuccess(res, result);
+  };
+
+  approveReseller = async (req: Request, res: Response): Promise<void> => {
+    const updated = await this.adminService.approveReseller(
+      req.params.applicationId,
+      req.body?.adminNote,
+    );
+    sendSuccess(res, updated, 'Reseller application approved');
+  };
+
+  rejectReseller = async (req: Request, res: Response): Promise<void> => {
+    const updated = await this.adminService.rejectReseller(
+      req.params.applicationId,
+      req.body?.adminNote,
+    );
+    sendSuccess(res, updated, 'Reseller application rejected');
   };
 }

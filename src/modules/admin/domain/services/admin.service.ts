@@ -20,6 +20,11 @@ import {
   UpsertAdminPaymentMethodInput,
 } from '../entities/admin-topup-payment.entity';
 import {
+  AdminResellerApplicationEntity,
+  ListAdminResellersFilter,
+  ListAdminResellersResult,
+} from '../entities/admin-reseller.entity';
+import {
   AdminWithdrawConfigEntity,
   AdminWithdrawRequestEntity,
   ListAdminWithdrawsFilter,
@@ -181,6 +186,40 @@ export class AdminService {
     this.realtime.emitToUser(updated.userId, SocketEvents.WITHDRAW_REQUEST_UPDATED, {
       action: 'rejected',
       request: updated,
+    });
+    return updated;
+  }
+
+  listResellers(filter?: ListAdminResellersFilter): Promise<ListAdminResellersResult> {
+    return this.repo.listResellers(filter);
+  }
+
+  async approveReseller(
+    applicationId: string,
+    adminNote?: string,
+  ): Promise<AdminResellerApplicationEntity> {
+    const updated = await this.repo.approveReseller(applicationId, adminNote);
+    this.realtime.emitToUser(updated.userId, SocketEvents.RESELLER_STATUS_UPDATED, {
+      action: 'approved',
+      status: updated.status,
+      role: updated.userRole,
+      adminNote: updated.adminNote,
+      application: updated,
+    });
+    return updated;
+  }
+
+  async rejectReseller(
+    applicationId: string,
+    adminNote?: string,
+  ): Promise<AdminResellerApplicationEntity> {
+    const updated = await this.repo.rejectReseller(applicationId, adminNote);
+    this.realtime.emitToUser(updated.userId, SocketEvents.RESELLER_STATUS_UPDATED, {
+      action: 'rejected',
+      status: updated.status,
+      role: updated.userRole,
+      adminNote: updated.adminNote,
+      application: updated,
     });
     return updated;
   }
