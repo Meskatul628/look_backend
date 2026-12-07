@@ -1,3 +1,4 @@
+import { TopUpCategory } from '@prisma/client';
 import { z } from 'zod';
 
 const hexColorRegex = /^#[0-9A-Fa-f]{6}$/;
@@ -25,4 +26,26 @@ export const updateAdminOfferSchema = createAdminOfferSchema
   .partial()
   .refine((data) => Object.keys(data).length > 0, {
     message: 'At least one field must be provided to update an offer',
+  });
+
+export const listAdminTopUpPackagesQuerySchema = z.object({
+  category: z.nativeEnum(TopUpCategory).optional(),
+  isActive: z.enum(['true', 'false']).optional(),
+});
+
+export const createAdminTopUpPackageSchema = z.object({
+  category: z.nativeEnum(TopUpCategory),
+  amount: z.number().int().positive('Diamond amount must be positive').max(100_000_000),
+  originalAmount: z.number().int().positive().max(100_000_000).nullable().optional(),
+  priceBdt: z.number().positive('Price in BDT must be positive').max(10_000_000),
+  clusterCount: z.number().int().min(1).max(6).optional(),
+  isPopular: z.boolean().optional(),
+  isActive: z.boolean().optional(),
+  sortOrder: z.number().int().min(0).max(9999).optional(),
+});
+
+export const updateAdminTopUpPackageSchema = createAdminTopUpPackageSchema
+  .partial()
+  .refine((data) => Object.keys(data).length > 0, {
+    message: 'At least one field must be provided to update a package',
   });

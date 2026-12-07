@@ -6,6 +6,12 @@ import {
   ListAdminOffersFilter,
   UpdateAdminOfferInput,
 } from '../entities/admin-offer.entity';
+import {
+  AdminTopUpPackageEntity,
+  CreateAdminTopUpPackageInput,
+  ListAdminTopUpPackagesFilter,
+  UpdateAdminTopUpPackageInput,
+} from '../entities/admin-topup-package.entity';
 import { IAdminRepository } from '../repositories/admin.repository';
 
 export class AdminService {
@@ -41,6 +47,40 @@ export class AdminService {
     this.realtime.broadcast(SocketEvents.OFFER_NEW, {
       action: 'deleted',
       offerId,
+    });
+    return result;
+  }
+
+  listTopUpPackages(filter?: ListAdminTopUpPackagesFilter): Promise<AdminTopUpPackageEntity[]> {
+    return this.repo.listTopUpPackages(filter);
+  }
+
+  async createTopUpPackage(input: CreateAdminTopUpPackageInput): Promise<AdminTopUpPackageEntity> {
+    const created = await this.repo.createTopUpPackage(input);
+    this.realtime.broadcast(SocketEvents.TOPUP_PACKAGES_UPDATED, {
+      action: 'created',
+      package: created,
+    });
+    return created;
+  }
+
+  async updateTopUpPackage(
+    packageId: string,
+    input: UpdateAdminTopUpPackageInput,
+  ): Promise<AdminTopUpPackageEntity> {
+    const updated = await this.repo.updateTopUpPackage(packageId, input);
+    this.realtime.broadcast(SocketEvents.TOPUP_PACKAGES_UPDATED, {
+      action: 'updated',
+      package: updated,
+    });
+    return updated;
+  }
+
+  async deleteTopUpPackage(packageId: string): Promise<{ deleted: boolean; packageId: string }> {
+    const result = await this.repo.deleteTopUpPackage(packageId);
+    this.realtime.broadcast(SocketEvents.TOPUP_PACKAGES_UPDATED, {
+      action: 'deleted',
+      packageId,
     });
     return result;
   }

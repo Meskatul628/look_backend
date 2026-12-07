@@ -12,8 +12,11 @@ import { objectIdParamSchema } from '@core/validators/common.validator';
 import { AdminController } from '../controllers/admin.controller';
 import {
   createAdminOfferSchema,
+  createAdminTopUpPackageSchema,
   listAdminOffersQuerySchema,
+  listAdminTopUpPackagesQuerySchema,
   updateAdminOfferSchema,
+  updateAdminTopUpPackageSchema,
 } from '../validators/admin.validator';
 
 export function createAdminRoutes(
@@ -22,6 +25,7 @@ export function createAdminRoutes(
 ): Router {
   const router = Router();
   const offerParams = objectIdParamSchema('offerId');
+  const packageParams = objectIdParamSchema('packageId');
 
   router.use(
     authMiddleware,
@@ -48,6 +52,27 @@ export function createAdminRoutes(
     '/offers/:offerId',
     validateRequest({ params: offerParams }),
     asyncHandler(controller.deleteOffer),
+  );
+
+  router.get(
+    '/topup/packages',
+    validateRequest({ query: listAdminTopUpPackagesQuerySchema }),
+    asyncHandler(controller.listTopUpPackages),
+  );
+  router.post(
+    '/topup/packages',
+    validateRequest({ body: createAdminTopUpPackageSchema }),
+    asyncHandler(controller.createTopUpPackage),
+  );
+  router.patch(
+    '/topup/packages/:packageId',
+    validateRequest({ params: packageParams, body: updateAdminTopUpPackageSchema }),
+    asyncHandler(controller.updateTopUpPackage),
+  );
+  router.delete(
+    '/topup/packages/:packageId',
+    validateRequest({ params: packageParams }),
+    asyncHandler(controller.deleteTopUpPackage),
   );
 
   return router;

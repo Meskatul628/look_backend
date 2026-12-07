@@ -1,4 +1,5 @@
-import { PrismaClient } from '@prisma/client';
+import { PrismaClient, TopUpPackage } from '@prisma/client';
+import { DEFAULT_TOPUP_PACKAGES } from '@core/constants/economy-catalog';
 import { BadRequestError, ConflictError, NotFoundError } from '@core/errors/app-error';
 import {
   AdminOfferEntity,
@@ -6,6 +7,12 @@ import {
   ListAdminOffersFilter,
   UpdateAdminOfferInput,
 } from '../../domain/entities/admin-offer.entity';
+import {
+  AdminTopUpPackageEntity,
+  CreateAdminTopUpPackageInput,
+  ListAdminTopUpPackagesFilter,
+  UpdateAdminTopUpPackageInput,
+} from '../../domain/entities/admin-topup-package.entity';
 import { IAdminRepository } from '../../domain/repositories/admin.repository';
 
 const OBJECT_ID_REGEX = /^[a-fA-F0-9]{24}$/;
@@ -170,5 +177,115 @@ export class PrismaAdminRepository implements IAdminRepository {
     });
 
     return { deleted: true, offerId };
+  }
+
+  private toTopUpPackageEntity(pkg: TopUpPackage, ordersCount: number): AdminTopUpPackageEntity {
+    return {
+      id: pkg.id,
+      category: pkg.category,
+      amount: pkg.amount,
+      originalAmount: pkg.originalAmount,
+      priceBdt: pkg.priceBdt,
+      clusterCount: pkg.clusterCount,
+      isPopular: pkg.isPopular,
+      isActive: pkg.isActive,
+      sortOrder: pkg.sortOrder,
+      ordersCount,
+    };
+  }
+
+  async listTopUpPackages(
+    filter: ListAdminTopUpPackagesFilter = {},
+  ): Promise<AdminTopUpPackageEntity[]> {
+    const existingCount = await this.prisma.topUpPackage.count();
+    if (existingCount === 0) {
+      await this.prisma.topUpPackage
+        .createMany({ data: DEFAULT_TOPUP_PACKAGES })
+        .catch(() => undefined);
+    }
+
+    const packages = await this.prisma.topUpPackage.findMany({
+      where: {
+        ...(filter.category ? { category: filter.category } : {}),
+        ...(filter.isActive !== undefined ? { isActive: filter.isActive } : {}),
+      },
+      orderBy: [{ category: 'asc' }, { sortOrder: 'asc' }, { amount: 'asc' }],
+    });
+
+    if (packages.length === 0) return [];
+
+    const pkgIds = packages.map((p) => p.id);
+    const orders = await this.prisma.topUpOrder.findMany({
+      where: { packageId: { in: pkgIds } },
+      select: { packageId: true },
+    });
+    const orderCounts = new Map<string, number>();
+    for (const order of orders) {
+      orderCounts.set(order.packageId, (orderCounts.get(order.packageId) ?? 0) + 1);
+    }
+
+    return packages.map((pkg) => this.toTopUpPackageEntity(pkg, orderCounts.get(pkg.id) ?? 0));
+  }
+
+  async createTopUpPackage(input: CreateAdminTopUpPackageInput): Promise<AdminTopUpPackageEntity> {
+    const existingInCat = await this.prisma.topUpPackage.count({
+      where: { category: input.category },
+    });
+
+    const created = await this.prisma.topUpPackage.create({
+      data: {
+        category: input.category,
+        amount: input.amount,
+        originalAmount: input.originalAmount ?? null,
+        priceBdt: input.priceBdt,
+        clusterCount: input.clusterCount ?? 1,
+        isPopular: input.isPopular ?? false,
+        isActive: input.isActive ?? true,
+        sortOrder: input.sortOrder ?? existingInCat + 1,
+      },
+    });
+
+    return this.toTopUpPackageEntity(created, 0);
+  }
+
+  async updateTopUpPackage(
+    packageId: string,
+    input: UpdateAdminTopUpPackageInput,
+  ): Promise<AdminTopUpPackageEntity> {
+    this.assertObjectId(packageId, 'packageId');
+
+    const existing = await this.prisma.topUpPackage.findUnique({ where: { id: packageId } });
+    if (!existing) {
+      throw new NotFoundError('Top-up package not found');
+    }
+
+    const updated = await this.prisma.topUpPackage.update({
+      where: { id: packageId },
+      data: {
+        ...(input.category !== undefined ? { category: input.category } : {}),
+        ...(input.amount !== undefined ? { amount: input.amount } : {}),
+        ...(input.originalAmount !== undefined ? { originalAmount: input.originalAmount } : {}),
+        ...(input.priceBdt !== undefined ? { priceBdt: input.priceBdt } : {}),
+        ...(input.clusterCount !== undefined ? { clusterCount: input.clusterCount } : {}),
+        ...(input.isPopular !== undefined ? { isPopular: input.isPopular } : {}),
+        ...(input.isActive !== undefined ? { isActive: input.isActive } : {}),
+        ...(input.sortOrder !== undefined ? { sortOrder: input.sortOrder } : {}),
+      },
+    });
+
+    const ordersCount = await this.prisma.topUpOrder.count({ where: { packageId } });
+    return this.toTopUpPackageEntity(updated, ordersCount);
+  }
+
+  async deleteTopUpPackage(packageId: string): Promise<{ deleted: boolean; packageId: string }> {
+    this.assertObjectId(packageId, 'packageId');
+
+    const existing = await this.prisma.topUpPackage.findUnique({ where: { id: packageId } });
+    if (!existing) {
+      throw new NotFoundError('Top-up package not found');
+    }
+
+    await this.prisma.topUpPackage.delete({ where: { id: packageId } });
+    return { deleted: true, packageId };
   }
 }

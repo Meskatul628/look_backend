@@ -9,6 +9,7 @@ export const SocketEvents = {
   USER_PRESENCE_UPDATE: 'user:presence_update',
   USER_PRESENCE_QUERY: 'user:presence_query',
   OFFER_NEW: 'offer:new',
+  TOPUP_PACKAGES_UPDATED: 'topup:packages_updated',
   LIVE_JOIN: 'live:join',
   LIVE_LEAVE: 'live:leave',
   LIVE_COMMENT: 'live:comment',
