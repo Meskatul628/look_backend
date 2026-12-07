@@ -40,8 +40,8 @@ export class SmtpOtpProvider implements IOtpSender {
   }): Promise<void> {
     const subject =
       params.purpose === 'SIGN_UP'
-        ? 'Look (Tuki) - Verify Your Account OTP'
-        : 'Look (Tuki) - Password Reset OTP';
+        ? 'Look - Verify Your Account OTP'
+        : 'Look - Password Reset OTP';
 
     const title = params.purpose === 'SIGN_UP' ? 'Verify your account' : 'Reset your password';
 
