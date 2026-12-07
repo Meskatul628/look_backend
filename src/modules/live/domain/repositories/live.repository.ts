@@ -6,6 +6,8 @@ export interface StartPrivateCallRecord {
   callChannelName: string;
   coinsPerMinute: number;
   remainingDiamonds: number;
+  level: number;
+  levelUp: boolean;
 }
 
 export interface ILiveRepository {

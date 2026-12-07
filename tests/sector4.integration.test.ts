@@ -3,8 +3,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { PrismaClient } from '@prisma/client';
 import { createApp } from '../src/app';
 import { createContainer } from '../src/core/di/container';
-import { hashPassword } from '@core/utils/crypto';
-import { signAccessToken } from '@core/utils/jwt';
+import { hashPassword, sha256, verifyPassword } from '@core/utils/crypto';
+import { signAccessToken, verifyAccessToken, verifyRefreshToken } from '@core/utils/jwt';
 import { PrismaAuthRepository } from '@modules/auth/data/repositories/prisma-auth.repository';
 import { PrismaSupportRepository } from '@modules/support/data/repositories/prisma-support.repository';
 import { PrismaUserRepository } from '@modules/user/data/repositories/prisma-user.repository';
@@ -168,15 +168,25 @@ describe('Sector 4 — Auth Google/Guest, Profile, Follow, Block/Report & Suppor
     expect(deleteFile).toHaveBeenCalledWith('http://localhost:4000/uploads/avatars/old.jpg');
   });
 
-  it('changePassword verifies current password, updates hash, and revokes refresh tokens', async () => {
+  it('changePassword verifies current password, revokes old sessions and issues a fresh one', async () => {
     const oldHash = await hashPassword('OldPass123!');
+    const userUpdate = vi.fn().mockReturnValue('u_update');
+    const revokeAll = vi.fn().mockReturnValue('rt_revoke');
+    const createToken = vi.fn().mockReturnValue('rt_create');
+    const transaction = vi.fn().mockResolvedValue([]);
     const mockPrisma = {
       user: {
-        findUnique: vi.fn().mockResolvedValue({ id: userId, passwordHash: oldHash }),
-        update: vi.fn().mockReturnValue('u_update'),
+        findUnique: vi.fn().mockResolvedValue({
+          id: userId,
+          role: 'USER',
+          displayId: '123456',
+          isGuest: false,
+          passwordHash: oldHash,
+        }),
+        update: userUpdate,
       },
-      refreshToken: { updateMany: vi.fn().mockReturnValue('rt_revoke') },
-      $transaction: vi.fn().mockResolvedValue([]),
+      refreshToken: { updateMany: revokeAll, create: createToken },
+      $transaction: transaction,
     } as unknown as PrismaClient;
 
     const repo = new PrismaUserRepository(mockPrisma, {
@@ -184,13 +194,80 @@ describe('Sector 4 — Auth Google/Guest, Profile, Follow, Block/Report & Suppor
       deleteFile: vi.fn(),
     });
 
-    await expect(repo.changePassword(userId, 'WrongPass', 'NewPass123!')).rejects.toThrow(
-      /incorrect/i,
-    );
+    await expect(repo.changePassword(userId, 'WrongPass', 'NewPass123!')).rejects.toMatchObject({
+      statusCode: 400,
+      message: expect.stringMatching(/incorrect/i),
+    });
+    await expect(repo.changePassword(userId, 'OldPass123!', 'OldPass123!')).rejects.toMatchObject({
+      statusCode: 400,
+      message: expect.stringMatching(/different/i),
+    });
+    expect(transaction).not.toHaveBeenCalled();
 
     const res = await repo.changePassword(userId, 'OldPass123!', 'NewPass123!');
-    expect(res).toEqual({ updated: true });
-    expect(mockPrisma.$transaction).toHaveBeenCalledTimes(1);
+    expect(res.updated).toBe(true);
+    expect(verifyAccessToken(res.accessToken)).toMatchObject({ sub: userId, role: 'USER' });
+    expect(verifyRefreshToken(res.refreshToken).sub).toBe(userId);
+
+    // New hash is stored and it matches the new password, not the old one.
+    const storedHash = userUpdate.mock.calls[0][0].data.passwordHash as string;
+    expect(await verifyPassword('NewPass123!', storedHash)).toBe(true);
+    expect(await verifyPassword('OldPass123!', storedHash)).toBe(false);
+
+    // The returned refresh token is the one persisted, so it can be redeemed later.
+    expect(createToken).toHaveBeenCalledWith({
+      data: {
+        userId,
+        tokenHash: sha256(res.refreshToken),
+        revokedAt: null,
+        expiresAt: expect.any(Date),
+      },
+    });
+
+    // One atomic write: update hash -> revoke every old session -> store the new one.
+    expect(transaction).toHaveBeenCalledTimes(1);
+    expect(transaction).toHaveBeenCalledWith(['u_update', 'rt_revoke', 'rt_create']);
+  });
+
+  it('PUT /user/change-password validates input and returns the new session tokens', async () => {
+    const oldHash = await hashPassword('OldPass123!');
+    const mockPrisma = {
+      user: {
+        findUnique: vi.fn().mockResolvedValue({
+          id: userId,
+          role: 'USER',
+          displayId: '123456',
+          isGuest: false,
+          passwordHash: oldHash,
+        }),
+        update: vi.fn(),
+      },
+      refreshToken: { updateMany: vi.fn(), create: vi.fn() },
+      $transaction: vi.fn().mockResolvedValue([]),
+    } as unknown as PrismaClient;
+    const app = createApp(createContainer({ prisma: mockPrisma }));
+    const put = (body: object, auth = true) => {
+      const req = request(app).put('/api/v1/user/change-password');
+      return (auth ? req.set('Authorization', `Bearer ${token}`) : req).send(body);
+    };
+
+    const unauth = await put({ currentPassword: 'OldPass123!', newPassword: 'NewPass123!' }, false);
+    expect(unauth.status).toBe(401);
+
+    const tooShort = await put({ currentPassword: 'OldPass123!', newPassword: '123' });
+    expect(tooShort.status).toBe(400);
+
+    // Must stay a 400: a 401 here would make the app try a token refresh and sign the user out.
+    const wrong = await put({ currentPassword: 'Nope', newPassword: 'NewPass123!' });
+    expect(wrong.status).toBe(400);
+    expect(wrong.body.error.message).toMatch(/incorrect/i);
+    expect(mockPrisma.$transaction).not.toHaveBeenCalled();
+
+    const ok = await put({ currentPassword: 'OldPass123!', newPassword: 'NewPass123!' });
+    expect(ok.status).toBe(200);
+    expect(ok.body.data.updated).toBe(true);
+    expect(verifyAccessToken(ok.body.data.accessToken).sub).toBe(userId);
+    expect(verifyRefreshToken(ok.body.data.refreshToken).sub).toBe(userId);
   });
 
   it('getFollowing, getFollowers, blockUser, unblockUser, reportUser & createTicket work cleanly', async () => {

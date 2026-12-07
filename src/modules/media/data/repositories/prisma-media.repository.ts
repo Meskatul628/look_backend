@@ -2,6 +2,7 @@ import { Prisma, PrismaClient } from '@prisma/client';
 import { BadRequestError, ForbiddenError, NotFoundError } from '@core/errors/app-error';
 import { IStorageProvider } from '@core/interfaces/storage-provider';
 import { logger } from '@core/logger/logger';
+import { assertNotBlocked, isBlockedBetween } from '@core/utils/user-block';
 import {
   MediaAttachmentItem,
   MediaCommentEntity,
@@ -11,6 +12,7 @@ import {
 import { IMediaRepository } from '../../domain/repositories/media.repository';
 
 const OBJECT_ID_REGEX = /^[a-fA-F0-9]{24}$/;
+const BLOCKED_INTERACTION_MESSAGE = 'You cannot interact with this user.';
 
 export class PrismaMediaRepository implements IMediaRepository {
   constructor(
@@ -58,6 +60,11 @@ export class PrismaMediaRepository implements IMediaRepository {
     let targetAuthorId: string | undefined;
     if (authorId && authorId.trim().length > 0) {
       targetAuthorId = authorId === 'me' ? viewerId : this.assertObjectId(authorId, 'authorId');
+    }
+
+    // A profile's posts are hidden in both directions once either user blocks the other.
+    if (targetAuthorId && (await isBlockedBetween(this.prisma, viewerId, targetAuthorId))) {
+      return [];
     }
 
     const blocks = targetAuthorId
@@ -276,6 +283,7 @@ export class PrismaMediaRepository implements IMediaRepository {
     if (!post) {
       throw new NotFoundError('Post not found');
     }
+    await assertNotBlocked(this.prisma, userId, post.authorId, BLOCKED_INTERACTION_MESSAGE);
 
     const existing = await this.prisma.mediaPostLike.findUnique({
       where: { postId_userId: { postId, userId } },
@@ -358,7 +366,10 @@ export class PrismaMediaRepository implements IMediaRepository {
     }
 
     const [post, author] = await Promise.all([
-      this.prisma.mediaPost.findUnique({ where: { id: postId }, select: { id: true } }),
+      this.prisma.mediaPost.findUnique({
+        where: { id: postId },
+        select: { id: true, authorId: true },
+      }),
       this.prisma.user.findUnique({
         where: { id: userId },
         select: { id: true, name: true, avatarUrl: true },
@@ -367,6 +378,7 @@ export class PrismaMediaRepository implements IMediaRepository {
 
     if (!post) throw new NotFoundError('Post not found');
     if (!author) throw new NotFoundError('User not found');
+    await assertNotBlocked(this.prisma, userId, post.authorId, BLOCKED_INTERACTION_MESSAGE);
 
     const created = await this.prisma.$transaction(async (tx) => {
       const comment = await tx.mediaComment.create({

@@ -88,6 +88,7 @@ describe('Sector 6 — Wallet, Top-Up, Gifts, Withdraw & Reseller Tests', () => 
 
   it('sendGift rejects insufficient diamond balance with INSUFFICIENT_BALANCE error', async () => {
     const mockPrisma = {
+      userBlock: { findFirst: vi.fn().mockResolvedValue(null) },
       $transaction: vi.fn().mockImplementation(async (cb: (tx: unknown) => Promise<unknown>) =>
         cb({
           giftCatalogItem: {
@@ -139,6 +140,7 @@ describe('Sector 6 — Wallet, Top-Up, Gifts, Withdraw & Reseller Tests', () => 
     const walletTxCreateMany = vi.fn().mockResolvedValue({ count: 2 });
 
     const mockPrisma = {
+      userBlock: { findFirst: vi.fn().mockResolvedValue(null) },
       $transaction: vi.fn().mockImplementation(async (cb: (tx: unknown) => Promise<unknown>) =>
         cb({
           giftCatalogItem: {

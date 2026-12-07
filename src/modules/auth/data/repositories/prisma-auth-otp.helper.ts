@@ -3,20 +3,19 @@ import { OtpPurpose, Prisma, PrismaClient, User } from '@prisma/client';
 import { ErrorCodes } from '@core/constants/error-codes';
 import { BadRequestError } from '@core/errors/app-error';
 import { IOtpSender } from '@core/interfaces/otp-sender';
+import { createSessionTokens } from '@core/security/session-tokens';
 import {
   generateDisplayId,
   generateNumericOtp,
   generateReferralCode,
   sha256,
 } from '@core/utils/crypto';
-import { signAccessToken, signRefreshToken } from '@core/utils/jwt';
 import { AuthSessionResult } from '../../domain/entities/auth.entity';
 import { toAuthUserEntity } from '../mappers/auth.mapper';
 
 const OTP_TTL_MS = 5 * 60 * 1000;
 const OTP_RESEND_COOLDOWN_MS = 30 * 1000;
 const MAX_OTP_ATTEMPTS = 5;
-const REFRESH_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
 export class PrismaAuthSupportHelper {
   constructor(
@@ -61,23 +60,8 @@ export class PrismaAuthSupportHelper {
   }
 
   async issueSession(tx: Prisma.TransactionClient, user: User): Promise<AuthSessionResult> {
-    const tokenId = crypto.randomUUID();
-    const refreshToken = signRefreshToken({ sub: user.id, tokenId });
-    const accessToken = signAccessToken({
-      sub: user.id,
-      role: user.role,
-      displayId: user.displayId,
-      isGuest: user.isGuest,
-    });
-
-    await tx.refreshToken.create({
-      data: {
-        userId: user.id,
-        tokenHash: sha256(refreshToken),
-        revokedAt: null,
-        expiresAt: new Date(Date.now() + REFRESH_TTL_MS),
-      },
-    });
+    const { accessToken, refreshToken, refreshTokenRecord } = createSessionTokens(user);
+    await tx.refreshToken.create({ data: refreshTokenRecord });
 
     const wallet = await tx.wallet.findUnique({ where: { userId: user.id } });
     return {

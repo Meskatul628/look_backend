@@ -2,85 +2,60 @@ import { PrismaClient } from '@prisma/client';
 import { RankingEntryEntity } from '../../domain/entities/ranking.entity';
 import { IRankingRepository } from '../../domain/repositories/ranking.repository';
 
+const TOP_LIMIT = 15;
+const PAGE_SIZE = 30;
+const PERIOD_DAYS = { weekly: 7, monthly: 30 } as const;
+
 export class PrismaRankingRepository implements IRankingRepository {
   constructor(protected readonly prisma: PrismaClient) {}
 
+  /**
+   * Top gift receivers of the period, ranked by beans earned from gifts inside
+   * that window. Only users with a real score are ranked: an empty period
+   * returns an empty list rather than placeholder rows.
+   */
   async getTopRanking(period: 'weekly' | 'monthly'): Promise<RankingEntryEntity[]> {
-    const days = period === 'monthly' ? 30 : 7;
-    const cutoff = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
-
-    const grouped = await this.prisma.giftTransaction.groupBy({
-      by: ['recipientId'],
-      where: { createdAt: { gte: cutoff } },
-      _sum: { beansEarned: true, totalCoins: true },
-      orderBy: { _sum: { beansEarned: 'desc' } },
-      take: 15,
-    });
-
-    const recipientIds = grouped.map((g) => g.recipientId);
-    const rankedUsers =
-      recipientIds.length > 0
-        ? await this.prisma.user.findMany({
-            where: {
-              id: { in: recipientIds },
-              OR: [{ isBanned: false }, { isBanned: null }, { isBanned: { isSet: false } }],
-            },
-            select: { id: true, name: true, level: true, avatarUrl: true },
-          })
-        : [];
-    const userMap = new Map(rankedUsers.map((u) => [u.id, u]));
-
+    const cutoff = new Date(Date.now() - PERIOD_DAYS[period] * 24 * 60 * 60 * 1000);
     const entries: RankingEntryEntity[] = [];
-    for (const row of grouped) {
-      const user = userMap.get(row.recipientId);
-      if (!user) continue;
-      const numericScore = row._sum.beansEarned ?? row._sum.totalCoins ?? 0;
-      entries.push({
-        rank: entries.length + 1,
-        userId: user.id,
-        name: user.name,
-        level: user.level,
-        score: numericScore.toLocaleString('en-US'),
-        avatarUrl: user.avatarUrl,
-      });
-    }
 
-    if (entries.length < 15) {
-      const usedIds = new Set(entries.map((e) => e.userId));
-      const remaining = 15 - entries.length;
-      const fallbackUsers = await this.prisma.user.findMany({
+    // Banned or deleted receivers are dropped after grouping, so keep paging
+    // until the board is full instead of returning a short top 15.
+    for (let skip = 0; entries.length < TOP_LIMIT; skip += PAGE_SIZE) {
+      const grouped = await this.prisma.giftTransaction.groupBy({
+        by: ['recipientId'],
+        where: { createdAt: { gte: cutoff } },
+        _sum: { beansEarned: true },
+        orderBy: [{ _sum: { beansEarned: 'desc' } }, { recipientId: 'asc' }],
+        skip,
+        take: PAGE_SIZE,
+      });
+      if (grouped.length === 0) break;
+
+      const users = await this.prisma.user.findMany({
         where: {
-          id: { notIn: Array.from(usedIds) },
-          isVerified: true,
+          id: { in: grouped.map((g) => g.recipientId) },
           OR: [{ isBanned: false }, { isBanned: null }, { isBanned: { isSet: false } }],
         },
-        orderBy: [
-          { historicalTopup: 'desc' },
-          { historicalConsumption: 'desc' },
-          { level: 'desc' },
-        ],
-        take: remaining,
-        select: {
-          id: true,
-          name: true,
-          level: true,
-          avatarUrl: true,
-          historicalTopup: true,
-          historicalConsumption: true,
-        },
+        select: { id: true, name: true, level: true, avatarUrl: true },
       });
+      const userMap = new Map(users.map((u) => [u.id, u]));
 
-      for (const u of fallbackUsers) {
-        const numericScore = Math.max(u.historicalTopup, u.historicalConsumption);
+      for (const row of grouped) {
+        if (entries.length >= TOP_LIMIT) break;
+        const score = row._sum.beansEarned ?? 0;
+        const user = userMap.get(row.recipientId);
+        if (!user || score <= 0) continue;
         entries.push({
           rank: entries.length + 1,
-          userId: u.id,
-          name: u.name,
-          level: u.level,
-          score: numericScore.toLocaleString('en-US'),
-          avatarUrl: u.avatarUrl,
+          userId: user.id,
+          name: user.name,
+          level: user.level,
+          score: score.toLocaleString('en-US'),
+          avatarUrl: user.avatarUrl,
         });
       }
+
+      if (grouped.length < PAGE_SIZE) break;
     }
 
     return entries;

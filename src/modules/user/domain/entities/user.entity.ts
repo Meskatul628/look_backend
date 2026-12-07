@@ -33,6 +33,16 @@ export interface FollowUserListItem {
   isFollowing: boolean;
 }
 
+/**
+ * Changing the password revokes every existing session, so the response
+ * carries a fresh token pair for the device that made the change.
+ */
+export interface ChangePasswordResult {
+  updated: boolean;
+  accessToken: string;
+  refreshToken: string;
+}
+
 export interface BlockedUserEntity {
   id: string;
   displayId: string;

@@ -111,6 +111,8 @@ export class LiveService {
       callId: callRecord.callId,
       coinsPerMinute: callRecord.coinsPerMinute,
       remainingDiamonds: callRecord.remainingDiamonds,
+      level: callRecord.level,
+      levelUp: callRecord.levelUp,
       token,
       role: 'publisher' as const,
     };

@@ -1,14 +1,12 @@
 import { PrismaClient } from '@prisma/client';
 import { EconomyConstants } from '@core/constants/economy';
-import {
-  DEFAULT_GIFT_ITEMS,
-  DEFAULT_LEVEL_RULES,
-  resolveLevelFromPoints,
-} from '@core/constants/economy-catalog';
+import { DEFAULT_GIFT_ITEMS } from '@core/constants/economy-catalog';
 import { ErrorCodes } from '@core/constants/error-codes';
 import { BadRequestError, ForbiddenError, NotFoundError } from '@core/errors/app-error';
 import { IRealtimePublisher } from '@core/interfaces/realtime-publisher';
 import { SocketEvents } from '@core/socket/socket-events';
+import { loadLevelRules, resolveLevelAfterConsumption } from '@core/utils/level-progress';
+import { assertNotBlocked } from '@core/utils/user-block';
 import { OBJECT_ID_REGEX } from '@core/validators/common.validator';
 import { CreateWithdrawInput, SendGiftInput } from '../../domain/entities/wallet.entity';
 import { assertValidObjectId, maskAccountNumber } from './prisma-wallet-topup.helper';
@@ -48,9 +46,10 @@ export async function executeSendGift(
   if (senderId === recipientId) {
     throw new BadRequestError('Cannot send gift to yourself');
   }
+  await assertNotBlocked(prisma, senderId, recipientId, 'You cannot send gifts to this user.');
 
   const result = await prisma.$transaction(async (tx) => {
-    const [gift, sender, recipient, dbRules] = await Promise.all([
+    const [gift, sender, recipient, rules] = await Promise.all([
       tx.giftCatalogItem.findUnique({ where: { id: giftId } }),
       tx.user.findUnique({
         where: { id: senderId },
@@ -60,7 +59,7 @@ export async function executeSendGift(
         where: { id: recipientId },
         select: { id: true },
       }),
-      tx.levelRule.findMany({ orderBy: { level: 'asc' } }),
+      loadLevelRules(tx),
     ]);
 
     if (!gift || !gift.isActive) throw new NotFoundError('Gift item not found');
@@ -90,14 +89,7 @@ export async function executeSendGift(
       create: { userId: recipientId, diamonds: 0, beans: beansEarned },
     });
 
-    const rules =
-      dbRules.length > 0
-        ? dbRules.map((r) => ({ level: r.level, label: r.label, requiredPoints: r.requiredPoints }))
-        : DEFAULT_LEVEL_RULES;
-
-    const nextConsumption = sender.historicalConsumption + totalCoins;
-    const points = Math.max(sender.historicalTopup, nextConsumption);
-    const nextLevel = resolveLevelFromPoints(points, rules);
+    const nextLevel = resolveLevelAfterConsumption(sender, totalCoins, rules);
 
     await tx.user.update({
       where: { id: senderId },

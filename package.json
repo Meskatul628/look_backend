@@ -17,7 +17,8 @@
     "prisma:generate": "prisma generate",
     "prisma:validate": "prisma validate",
     "prisma:push": "prisma db push",
-    "prisma:seed": "tsx prisma/seed.ts"
+    "prisma:seed": "tsx prisma/seed.ts",
+    "seed:admin": "tsx prisma/seeds/admin.seed.ts"
   },
   "prisma": {
     "schema": "prisma/schema"

@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { authMiddleware } from '@core/middleware/auth.middleware';
+import { authRateLimiter } from '@core/middleware/rate-limit.middleware';
 import { enforceTotalUploadSize, uploadImage } from '@core/middleware/upload.middleware';
 import { validateRequest } from '@core/middleware/validate.middleware';
 import { asyncHandler } from '@core/utils/async-handler';
@@ -36,6 +37,8 @@ export function createUserRoutes(controller: UserController): Router {
   );
   router.put(
     '/user/change-password',
+    // Guessing the current password here is the same attack as guessing it at login.
+    authRateLimiter,
     validateRequest({ body: changePasswordSchema }),
     asyncHandler(controller.changePassword),
   );

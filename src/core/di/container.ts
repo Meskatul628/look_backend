@@ -1,5 +1,8 @@
 import Redis from 'ioredis';
 import { PrismaClient } from '@prisma/client';
+import { PrismaAdminRepository } from '@modules/admin/data/repositories/prisma-admin.repository';
+import { AdminService } from '@modules/admin/domain/services/admin.service';
+import { AdminController } from '@modules/admin/presentation/controllers/admin.controller';
 import { PrismaAuthRepository } from '@modules/auth/data/repositories/prisma-auth.repository';
 import { AuthService } from '@modules/auth/domain/services/auth.service';
 import { AuthController } from '@modules/auth/presentation/controllers/auth.controller';
@@ -46,6 +49,7 @@ import { IOtpSender } from '../interfaces/otp-sender';
 import { IPresenceStore } from '../interfaces/presence-tracker';
 import { IStorageProvider } from '../interfaces/storage-provider';
 import { IErrorTracker, createErrorTracker } from '../observability/error-tracker';
+import { AccountStatusLoader } from '../middleware/auth.middleware';
 import { AgoraLiveTokenProvider } from '../providers/agora-token.provider';
 import { CloudinaryStorageProvider } from '../providers/cloudinary-storage.provider';
 import { ConsoleOtpProvider } from '../providers/console-otp.provider';
@@ -76,8 +80,10 @@ export interface AppContainer {
   socketHandlers: SocketMessageHandlers;
   liveHandlers: SocketLiveHandlers;
   checkDatabaseHealth: () => Promise<boolean>;
+  loadAccountStatus: AccountStatusLoader;
   close: () => Promise<void>;
   controllers: {
+    admin: AdminController;
     auth: AuthController;
     user: UserController;
     discover: DiscoverController;
@@ -105,6 +111,7 @@ export interface ContainerOverrides {
   jobQueue?: IJobQueue;
   errorTracker?: IErrorTracker;
   checkDatabaseHealth?: () => Promise<boolean>;
+  loadAccountStatus?: AccountStatusLoader;
 }
 
 export function createContainer(overrides: ContainerOverrides = {}): AppContainer {
@@ -169,6 +176,21 @@ export function createContainer(overrides: ContainerOverrides = {}): AppContaine
   const invitationRepo = new PrismaInvitationRepository(db);
   const resellerRepo = new PrismaResellerRepository(db, storageProvider);
   const supportRepo = new PrismaSupportRepository(db);
+  const adminRepo = new PrismaAdminRepository(db);
+  const adminService = new AdminService(adminRepo, realtimePublisher);
+  const loadAccountStatus: AccountStatusLoader =
+    overrides.loadAccountStatus ??
+    ((userId: string) =>
+      db.user.findUnique({
+        where: { id: userId },
+        select: {
+          isVerified: true,
+          isGuest: true,
+          isBanned: true,
+          suspendedUntil: true,
+          role: true,
+        },
+      }));
 
   const socketHandlers: SocketMessageHandlers = {
     sendMessage: (userId, peerId, text, options) =>
@@ -202,6 +224,7 @@ export function createContainer(overrides: ContainerOverrides = {}): AppContaine
     socketHandlers,
     liveHandlers,
     checkDatabaseHealth: overrides.checkDatabaseHealth ?? defaultCheckDatabaseHealth,
+    loadAccountStatus,
     close: async () => {
       await jobQueue.close();
       if (redisClient && overrides.redisClient === undefined) {
@@ -209,6 +232,7 @@ export function createContainer(overrides: ContainerOverrides = {}): AppContaine
       }
     },
     controllers: {
+      admin: new AdminController(adminService),
       auth: new AuthController(new AuthService(authRepo)),
       user: new UserController(new UserService(userRepo)),
       discover: new DiscoverController(new DiscoverService(discoverRepo)),

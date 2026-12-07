@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { AppContainer } from '@core/di/container';
+import { createAdminRoutes } from './admin/presentation/routes/admin.routes';
 import { createAuthRoutes } from './auth/presentation/routes/auth.routes';
 import { createDiscoverRoutes } from './discover/presentation/routes/discover.routes';
 import { createInvitationRoutes } from './invitation/presentation/routes/invitation.routes';
@@ -13,6 +14,7 @@ import { createUserRoutes } from './user/presentation/routes/user.routes';
 import { createWalletRoutes } from './wallet/presentation/routes/wallet.routes';
 
 export function registerModuleRoutes(apiRouter: Router, container: AppContainer): void {
+  apiRouter.use('/admin', createAdminRoutes(container.controllers.admin, container.loadAccountStatus));
   apiRouter.use('/auth', createAuthRoutes(container.controllers.auth));
   apiRouter.use('/hosts', createDiscoverRoutes(container.controllers.discover));
   apiRouter.use('/live', createLiveRoutes(container.controllers.live));

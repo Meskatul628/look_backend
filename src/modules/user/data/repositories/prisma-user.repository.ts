@@ -1,11 +1,15 @@
 import { PrismaClient } from '@prisma/client';
-import { BadRequestError, NotFoundError } from '@core/errors/app-error';
+import { BadRequestError, ForbiddenError, NotFoundError } from '@core/errors/app-error';
 import { IStorageProvider } from '@core/interfaces/storage-provider';
 import { logger } from '@core/logger/logger';
+import { recordSecurityAudit } from '@core/security/security-audit';
+import { createSessionTokens } from '@core/security/session-tokens';
 import { hashPassword, verifyPassword } from '@core/utils/crypto';
 import { parseAdultDob } from '@core/utils/date';
+import { isBlockedBetween } from '@core/utils/user-block';
 import {
   BlockedUserEntity,
+  ChangePasswordResult,
   FollowUserListItem,
   UpdateProfileInput,
   UserProfileEntity,
@@ -156,11 +160,12 @@ export class PrismaUserRepository implements IUserRepository {
     const resolvedTargetId =
       targetUserId === 'me' ? viewerId : assertUserObjectId(targetUserId, 'targetUserId');
 
-    const [user, follow, postsCount] = await Promise.all([
+    const [user, isBlocked, follow, postsCount] = await Promise.all([
       this.prisma.user.findUnique({
         where: { id: resolvedTargetId },
         include: { wallet: { select: { diamonds: true, beans: true } } },
       }),
+      isBlockedBetween(this.prisma, viewerId, resolvedTargetId),
       viewerId === resolvedTargetId
         ? Promise.resolve(null)
         : this.prisma.userFollow.findUnique({
@@ -175,6 +180,7 @@ export class PrismaUserRepository implements IUserRepository {
     ]);
 
     if (!user) throw new NotFoundError('User not found');
+    if (isBlocked) throw new ForbiddenError('This profile is unavailable.');
 
     return {
       ...this.toProfileEntity(user),
@@ -214,7 +220,7 @@ export class PrismaUserRepository implements IUserRepository {
     userId: string,
     currentPassword: string,
     newPassword: string,
-  ): Promise<{ updated: boolean }> {
+  ): Promise<ChangePasswordResult> {
     assertUserObjectId(userId, 'userId');
     const user = await this.prisma.user.findUnique({ where: { id: userId } });
     if (!user) throw new NotFoundError('User not found');
@@ -226,8 +232,14 @@ export class PrismaUserRepository implements IUserRepository {
     if (!isMatch) {
       throw new BadRequestError('Current password is incorrect.');
     }
+    if (await verifyPassword(newPassword, user.passwordHash)) {
+      throw new BadRequestError('New password must be different from your current password.');
+    }
 
     const nextHash = await hashPassword(newPassword);
+    // Every existing session is revoked, so the device that made the change
+    // gets a fresh one here; otherwise it would be signed out on next refresh.
+    const session = createSessionTokens(user);
     await this.prisma.$transaction([
       this.prisma.user.update({
         where: { id: userId },
@@ -240,9 +252,16 @@ export class PrismaUserRepository implements IUserRepository {
         },
         data: { revokedAt: new Date() },
       }),
+      this.prisma.refreshToken.create({ data: session.refreshTokenRecord }),
     ]);
 
-    return { updated: true };
+    recordSecurityAudit('PASSWORD_CHANGED', { userId });
+
+    return {
+      updated: true,
+      accessToken: session.accessToken,
+      refreshToken: session.refreshToken,
+    };
   }
 
   getBlockedUsers(userId: string): Promise<BlockedUserEntity[]> {

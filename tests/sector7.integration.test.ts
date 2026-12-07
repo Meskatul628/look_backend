@@ -138,6 +138,62 @@ describe('Sector 7 — Live Streaming, PK Battle, Multi-Guest & Socket.IO Tests'
     });
   });
 
+  it('startPrivateCall counts the call fee as consumption and levels the caller up', async () => {
+    const userUpdate = vi.fn().mockResolvedValue({});
+    const walletTxCreateMany = vi.fn().mockResolvedValue({ count: 2 });
+
+    const mockPrisma = {
+      $transaction: vi.fn().mockImplementation(async (cb: (tx: unknown) => Promise<unknown>) =>
+        cb({
+          liveRoom: {
+            findUnique: vi.fn().mockResolvedValue({
+              id: roomId,
+              hostId,
+              channelName: 'tuki_live_00e1_abc123',
+              title: 'Live',
+              mode: 'live',
+              status: 'LIVE',
+              countryFlag: '🇧🇩',
+              coinsPerMinute: 60,
+              viewerCount: 3,
+              heartCount: 5,
+              isPkActive: false,
+            }),
+          },
+          user: {
+            findUnique: vi.fn().mockResolvedValue({
+              id: viewerId,
+              level: 0,
+              historicalTopup: 5_000,
+              historicalConsumption: 9_950,
+              wallet: { diamonds: 500, beans: 0 },
+            }),
+            update: userUpdate,
+          },
+          wallet: {
+            update: vi.fn().mockResolvedValue({ diamonds: 440, beans: 0 }),
+            upsert: vi.fn().mockResolvedValue({ diamonds: 0, beans: 60 }),
+          },
+          levelRule: { findMany: vi.fn().mockResolvedValue([]) },
+          walletTransaction: { createMany: walletTxCreateMany },
+        }),
+      ),
+    } as unknown as PrismaClient;
+
+    const repo = new PrismaLiveRepository(mockPrisma);
+    const record = await repo.startPrivateCall(viewerId, roomId);
+
+    expect(record.remainingDiamonds).toBe(440);
+    // 9,950 + 60 = 10,010 consumption points crosses the Lv1 threshold (10,000).
+    expect(record.level).toBe(1);
+    expect(record.levelUp).toBe(true);
+    expect(userUpdate).toHaveBeenCalledWith({
+      where: { id: viewerId },
+      data: { historicalConsumption: { increment: 60 }, level: 1 },
+    });
+    expect(walletTxCreateMany).toHaveBeenCalledTimes(1);
+  });
+
   it('AgoraLiveTokenProvider fails fast with 503 when Agora keys are absent', async () => {
     const provider = new AgoraLiveTokenProvider();
     await expect(

@@ -1,7 +1,11 @@
 import { PrismaClient } from '@prisma/client';
-import { DEFAULT_LEVEL_RULES } from '@core/constants/economy-catalog';
 import { NotFoundError } from '@core/errors/app-error';
 import { IRealtimePublisher } from '@core/interfaces/realtime-publisher';
+import {
+  computeLevelProgress,
+  loadLevelRules,
+  resolveLevelPoints,
+} from '@core/utils/level-progress';
 import {
   CreateTopUpOrderInput,
   CreateWithdrawInput,
@@ -99,7 +103,7 @@ export class PrismaWalletRepository implements IWalletRepository {
   async getMyLevelProgress(userId: string): Promise<unknown> {
     const trimmed = assertValidObjectId(userId, 'userId');
 
-    const [user, dbRules] = await Promise.all([
+    const [user, rules] = await Promise.all([
       this.prisma.user.findUnique({
         where: { id: trimmed },
         select: {
@@ -109,56 +113,35 @@ export class PrismaWalletRepository implements IWalletRepository {
           historicalConsumption: true,
         },
       }),
-      this.prisma.levelRule.findMany({ orderBy: { level: 'asc' } }),
+      loadLevelRules(this.prisma),
     ]);
 
     if (!user) {
       throw new NotFoundError('User not found');
     }
 
-    const rules =
-      dbRules.length > 0
-        ? dbRules.map((r) => ({ level: r.level, label: r.label, requiredPoints: r.requiredPoints }))
-        : [...DEFAULT_LEVEL_RULES];
+    const points = resolveLevelPoints(user.historicalTopup, user.historicalConsumption);
+    const current = computeLevelProgress(points, rules);
 
-    const points = Math.max(user.historicalTopup, user.historicalConsumption);
-
-    let currentIdx = 0;
-    for (let i = 0; i < rules.length; i += 1) {
-      if (points >= rules[i].requiredPoints) {
-        currentIdx = i;
-      }
-    }
-
-    const currentRule = rules[currentIdx];
-    const isMax = currentIdx >= rules.length - 1;
-    const nextRule = isMax ? currentRule : rules[currentIdx + 1];
-    const remainingPoints = isMax ? 0 : Math.max(0, nextRule.requiredPoints - points);
-    const span = nextRule.requiredPoints - currentRule.requiredPoints;
-    const progress =
-      isMax || span <= 0
-        ? 1
-        : Math.min(1, Math.max(0, (points - currentRule.requiredPoints) / span));
-
-    if (user.level !== currentRule.level) {
+    if (user.level !== current.level) {
       await this.prisma.user.update({
         where: { id: user.id },
-        data: { level: currentRule.level },
+        data: { level: current.level },
       });
     }
 
     return {
-      level: currentRule.level,
-      label: currentRule.label,
+      level: current.level,
+      label: current.label,
       points,
       historicalTopup: user.historicalTopup,
       historicalConsumption: user.historicalConsumption,
-      nextLevel: nextRule.level,
-      nextLabel: nextRule.label,
-      nextRequiredPoints: nextRule.requiredPoints,
-      remainingPoints,
-      isMax,
-      progress,
+      nextLevel: current.nextLevel,
+      nextLabel: current.nextLabel,
+      nextRequiredPoints: current.nextRequiredPoints,
+      remainingPoints: current.remainingPoints,
+      isMax: current.isMax,
+      progress: current.progress,
       rules,
     };
   }

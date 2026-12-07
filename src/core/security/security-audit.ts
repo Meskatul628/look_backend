@@ -12,13 +12,20 @@ export type SecurityAuditEvent =
   | 'FORBIDDEN_ROLE'
   | 'TOKEN_INVALID'
   | 'PASSWORD_RESET_SUCCESS'
+  | 'PASSWORD_CHANGED'
   | 'RATE_LIMIT_TRIGGERED';
+
+const INFO_EVENTS: ReadonlySet<SecurityAuditEvent> = new Set([
+  'LOGIN_SUCCESS',
+  'PASSWORD_RESET_SUCCESS',
+  'PASSWORD_CHANGED',
+]);
 
 export function recordSecurityAudit(
   event: SecurityAuditEvent,
   meta: Record<string, unknown> = {},
 ): void {
-  const level = event === 'LOGIN_SUCCESS' || event === 'PASSWORD_RESET_SUCCESS' ? 'info' : 'warn';
+  const level = INFO_EVENTS.has(event) ? 'info' : 'warn';
   logger[level]({ securityEvent: event, ...meta }, `Security audit: ${event}`);
 }
 

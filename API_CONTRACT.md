@@ -35,7 +35,7 @@
 | `POST` | `/users/:userId/follow` | Yes | — | `{ isFollowing: true/false, followersCount, followingCount }` | `FollowListPage`, `MediaFeedCard`, `LiveRoomTopBar` |
 | `GET` | `/users/:userId/following` | Yes | `?search=&page=1&limit=20` | `List<{ id, displayId, name, avatarUrl, countryFlag, level, isVip, isFollowing }>` | `FollowListPage` (Following tab) |
 | `GET` | `/users/:userId/followers` | Yes | `?search=&page=1&limit=20` | `List<{ id, displayId, name, avatarUrl, countryFlag, level, isVip, isFollowing }>` | `FollowListPage` (Followers tab) |
-| `PUT` | `/user/change-password` | Yes | `{ currentPassword, newPassword }` | `{ updated: true }` | `ChangePasswordPage` |
+| `PUT` | `/user/change-password` | Yes | `{ currentPassword, newPassword (6–128 chars, must differ from current) }` | `{ updated: true, accessToken, refreshToken }` — all existing sessions are revoked; the returned pair is the new session for this device and must replace the stored tokens. Errors are `400` (wrong current password, same password, no password on account), rate-limited like `/auth/*` | `ChangePasswordPage` |
 | `GET` | `/user/blocks` | Yes | — | `List<{ id, displayId, name, username, avatarUrl }>` | `BlockListPage` |
 | `POST` | `/users/:userId/block` | Yes | — | `{ blocked: true }` | `UserReportBlockSheet` |
 | `DELETE` | `/users/:userId/block` | Yes | — | `{ unblocked: true }` | `BlockListPage` |
@@ -49,8 +49,8 @@
 | :--- | :--- | :---: | :--- | :--- | :--- |
 | `GET` | `/hosts/discover` | Yes | `?tab=all\|party\|pk\|following&region=&search=&page=1&limit=20` | `List<{ roomId, hostId, displayId, name, flag, coinsPerMinute, level, live, mode, isPkActive, viewerCount, image }>` | `HomePage`, `HostGridSection`, `LiveStreamGrid` |
 | `GET` | `/hosts/details/:hostId` | Yes | — | Host detail + active room info | `ApiEndpoints.hostDetails` |
-| `GET` | `/levels/me` | Yes | — | `{ currentLevel, currentPoints, nextLevel, nextThreshold, remainingPoints, rules: [{ level, label, requiredPoints }] }` | `MyLevelPage`, `LevelProgressCard`, `LevelRuleTable` |
-| `GET` | `/ranking` | Yes | `?period=weekly\|monthly` | `List<{ rank, userId, name, level, score, avatarUrl }>` (Top 15) | `RankingPage` |
+| `GET` | `/levels/me` | Yes | — | `{ level, label, points, historicalTopup, historicalConsumption, nextLevel, nextLabel, nextRequiredPoints, remainingPoints, isMax, progress (0..1), rules: [{ level, label, requiredPoints }] }` — `points = max(historicalTopup, historicalConsumption)`; consumption = gift sending + private video call spending | `MyLevelPage`, `LevelProgressCard`, `LevelRuleTable` |
+| `GET` | `/ranking` | Yes | `?period=weekly\|monthly` | `List<{ rank, userId, name, level, score, avatarUrl }>` (Top 15) — gift receivers ranked by beans earned from gifts in the last 7 (`weekly`) or 30 (`monthly`) days; `score` is a formatted string; banned users are excluded; `[]` when nobody received gifts in the period | `RankingPage` |
 | `GET` | `/invitation/me` | Yes | — | `{ referralCode, bonusDiamonds: 500, invitedCount, totalEarnedDiamonds }` | `MyInvaitationPage` |
 | `POST` | `/support/tickets` | Yes | `{ email, subject, message }` | `{ ticketId, status: "OPEN" }` | `CustomerServicePage` |
 
@@ -114,7 +114,7 @@
 | `POST` | `/live/rooms/:roomId/pk/toggle` | Yes | `{ opponentHostId? }` | `{ isPkActive, pkBattle }` | `LiveRoomBottomBar` PK toggle |
 | `POST` | `/live/rooms/:roomId/multi-guest/request` | Yes | — | `{ requestId, status: "PENDING" }` | `LiveMultiGuestModal` |
 | `DELETE` | `/live/rooms/:roomId/multi-guest/request` | Yes | — | `{ cancelled: true }` | `LiveMultiGuestModal` |
-| `POST` | `/live/rooms/:roomId/call/start` | Yes | — | `{ callId, coinsPerMinute, channelName, rtcToken }` | `LiveRoomConnectModal` |
+| `POST` | `/live/rooms/:roomId/call/start` | Yes | — | `{ room, callId, coinsPerMinute, remainingDiamonds, level, levelUp, token, role }` — the call fee is added to the caller's `historicalConsumption` and the level is recalculated | `LiveRoomConnectModal` |
 
 ---
 

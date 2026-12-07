@@ -3,6 +3,7 @@ import { LiveRoom, PkBattle, PrismaClient } from '@prisma/client';
 import { EconomyConstants } from '@core/constants/economy';
 import { ErrorCodes } from '@core/constants/error-codes';
 import { BadRequestError, ForbiddenError, NotFoundError } from '@core/errors/app-error';
+import { loadLevelRules, resolveLevelAfterConsumption } from '@core/utils/level-progress';
 import { OBJECT_ID_REGEX } from '@core/validators/common.validator';
 import { LiveRoomEntity } from '../../domain/entities/live.entity';
 import { StartPrivateCallRecord } from '../../domain/repositories/live.repository';
@@ -195,6 +196,7 @@ export async function startRoomPrivateCall(
     }
 
     let remainingDiamonds = currentDiamonds;
+    let level = caller.level;
     const callId = `call_${crypto.randomBytes(6).toString('hex')}`;
     const callChannelName = `tuki_call_${room.id}_${cleanUserId}`;
 
@@ -204,6 +206,14 @@ export async function startRoomPrivateCall(
         data: { diamonds: { decrement: fee } },
       });
       remainingDiamonds = updatedCaller.diamonds;
+
+      // Video call spending counts as consumption for the caller's level.
+      const rules = await loadLevelRules(tx);
+      level = resolveLevelAfterConsumption(caller, fee, rules);
+      await tx.user.update({
+        where: { id: cleanUserId },
+        data: { historicalConsumption: { increment: fee }, level },
+      });
 
       const beansEarned = fee * EconomyConstants.GIFT_DIAMOND_TO_BEAN_RATIO;
       const updatedHost = await tx.wallet.upsert({
@@ -242,6 +252,8 @@ export async function startRoomPrivateCall(
       callChannelName,
       coinsPerMinute: room.coinsPerMinute,
       remainingDiamonds,
+      level,
+      levelUp: level > caller.level,
     };
   });
 }

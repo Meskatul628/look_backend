@@ -1,4 +1,9 @@
-import { FollowUserListItem, UpdateProfileInput, UserProfileEntity } from '../entities/user.entity';
+import {
+  ChangePasswordResult,
+  FollowUserListItem,
+  UpdateProfileInput,
+  UserProfileEntity,
+} from '../entities/user.entity';
 
 export interface IUserRepository {
   getMyProfile(userId: string): Promise<UserProfileEntity>;
@@ -29,7 +34,7 @@ export interface IUserRepository {
     userId: string,
     currentPassword: string,
     newPassword: string,
-  ): Promise<{ updated: boolean }>;
+  ): Promise<ChangePasswordResult>;
   getBlockedUsers(userId: string): Promise<
     Array<{
       id: string;

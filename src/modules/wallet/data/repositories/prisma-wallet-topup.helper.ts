@@ -1,11 +1,8 @@
 import crypto from 'node:crypto';
 import { PrismaClient, TopUpCategory, TopUpOrder, TopUpPackage, TopUpStatus } from '@prisma/client';
-import {
-  DEFAULT_LEVEL_RULES,
-  DEFAULT_TOPUP_PACKAGES,
-  resolveLevelFromPoints,
-} from '@core/constants/economy-catalog';
+import { DEFAULT_TOPUP_PACKAGES, resolveLevelFromPoints } from '@core/constants/economy-catalog';
 import { BadRequestError, NotFoundError } from '@core/errors/app-error';
+import { loadLevelRules, resolveLevelPoints } from '@core/utils/level-progress';
 import { OBJECT_ID_REGEX } from '@core/validators/common.validator';
 import { CreateTopUpOrderInput } from '../../domain/entities/wallet.entity';
 
@@ -225,14 +222,11 @@ export async function verifyUserTopUpPurchase(
       create: { userId: cleanUserId, diamonds: order.amount, beans: 0 },
     });
 
-    const dbRules = await tx.levelRule.findMany({ orderBy: { level: 'asc' } });
-    const rules =
-      dbRules.length > 0
-        ? dbRules.map((r) => ({ level: r.level, label: r.label, requiredPoints: r.requiredPoints }))
-        : DEFAULT_LEVEL_RULES;
-
-    const newHistoricalTopup = user.historicalTopup + order.amount;
-    const points = Math.max(newHistoricalTopup, user.historicalConsumption);
+    const rules = await loadLevelRules(tx);
+    const points = resolveLevelPoints(
+      user.historicalTopup + order.amount,
+      user.historicalConsumption,
+    );
     const nextLevel = resolveLevelFromPoints(points, rules);
 
     await tx.user.update({
