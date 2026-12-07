@@ -13,6 +13,18 @@ export interface AccountStatusSnapshot {
 }
 
 export type AccountStatusLoader = (userId: string) => Promise<AccountStatusSnapshot | null>;
+export type StandingGuard = (userId: string) => Promise<void>;
+
+let globalStandingGuard: StandingGuard | null = null;
+
+export function registerStandingGuard(guard: StandingGuard | null): void {
+  globalStandingGuard = guard;
+}
+
+export async function verifyUserStanding(userId: string): Promise<void> {
+  if (!globalStandingGuard) return;
+  await globalStandingGuard(userId);
+}
 
 export function assertAccountStanding(
   account: AccountStatusSnapshot | null,
@@ -55,8 +67,15 @@ export function authMiddleware(req: Request, _res: Response, next: NextFunction)
   }
 
   try {
-    req.user = verifyAccessToken(token);
-    next();
+    const payload = verifyAccessToken(token);
+    req.user = payload;
+    if (!globalStandingGuard) {
+      next();
+      return;
+    }
+    void globalStandingGuard(payload.sub)
+      .then(() => next())
+      .catch((err) => next(err));
   } catch {
     recordSecurityAudit('TOKEN_INVALID', {
       path: req.originalUrl,

@@ -77,4 +77,11 @@ export class SocketRealtimePublisher implements IRealtimePublisher {
   broadcast(event: string, payload: unknown): void {
     this.io?.emit(event, payload);
   }
+
+  disconnectUser(userId: string): void {
+    if (!this.io) return;
+    setTimeout(() => {
+      this.io?.in(`user:${userId}`).disconnectSockets(true);
+    }, 350);
+  }
 }

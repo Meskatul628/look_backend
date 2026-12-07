@@ -252,6 +252,7 @@ export class AdminService {
       suspendedUntil: updated.suspendedUntil,
       reason: input.reason?.trim() || null,
     });
+    this.realtime.disconnectUser?.(updated.id);
     return updated;
   }
 

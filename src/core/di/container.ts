@@ -48,8 +48,9 @@ import { ILiveTokenProvider } from '../interfaces/live-token-provider';
 import { IOtpSender } from '../interfaces/otp-sender';
 import { IPresenceStore } from '../interfaces/presence-tracker';
 import { IStorageProvider } from '../interfaces/storage-provider';
+import { ForbiddenError } from '../errors/app-error';
 import { IErrorTracker, createErrorTracker } from '../observability/error-tracker';
-import { AccountStatusLoader } from '../middleware/auth.middleware';
+import { AccountStatusLoader, registerStandingGuard } from '../middleware/auth.middleware';
 import { AgoraLiveTokenProvider } from '../providers/agora-token.provider';
 import { CloudinaryStorageProvider } from '../providers/cloudinary-storage.provider';
 import { ConsoleOtpProvider } from '../providers/console-otp.provider';
@@ -191,6 +192,25 @@ export function createContainer(overrides: ContainerOverrides = {}): AppContaine
           role: true,
         },
       }));
+
+  registerStandingGuard(
+    overrides.loadAccountStatus || !overrides.prisma
+      ? async (userId: string) => {
+          const status = await Promise.resolve()
+            .then(() => loadAccountStatus(userId))
+            .catch(() => null);
+          if (!status) return;
+          if (status.isBanned === true) {
+            throw new ForbiddenError('Your account has been permanently suspended.');
+          }
+          if (status.suspendedUntil && status.suspendedUntil > new Date()) {
+            throw new ForbiddenError(
+              `Your account is suspended until ${status.suspendedUntil.toISOString()}.`,
+            );
+          }
+        }
+      : null,
+  );
 
   const socketHandlers: SocketMessageHandlers = {
     sendMessage: (userId, peerId, text, options) =>

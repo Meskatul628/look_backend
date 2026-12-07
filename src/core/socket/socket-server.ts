@@ -3,6 +3,7 @@ import { createAdapter } from '@socket.io/redis-adapter';
 import { Server as SocketIOServer } from 'socket.io';
 import { env } from '../config/env';
 import { IPresenceStore } from '../interfaces/presence-tracker';
+import { verifyUserStanding } from '../middleware/auth.middleware';
 import { logger } from '../logger/logger';
 import { metricsRegistry } from '../observability/metrics';
 import { createRedisPubSubPair } from '../redis/redis-client';
@@ -81,13 +82,23 @@ export function initSocketServer(
       return;
     }
 
+    let payload: AccessTokenPayload;
     try {
-      const payload = verifyAccessToken(authToken);
-      (socket.data as { user: AccessTokenPayload }).user = payload;
-      next();
+      payload = verifyAccessToken(authToken);
     } catch {
       next(new Error('Unauthorized: invalid token'));
+      return;
     }
+
+    void verifyUserStanding(payload.sub)
+      .then(() => {
+        (socket.data as { user: AccessTokenPayload }).user = payload;
+        next();
+      })
+      .catch((err) => {
+        const msg = err instanceof Error ? err.message : 'Account blocked';
+        next(new Error(msg));
+      });
   });
 
   io.on('connection', (socket) => {

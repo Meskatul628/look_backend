@@ -7,4 +7,5 @@ export interface IRealtimePublisher {
   emitToUsers(userIds: string[], event: string, payload: unknown): void;
   emitToRoom?(roomName: string, event: string, payload: unknown): void;
   broadcast(event: string, payload: unknown): void;
+  disconnectUser?(userId: string): void;
 }
