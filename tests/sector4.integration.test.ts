@@ -296,7 +296,12 @@ describe('Sector 4 — Auth Google/Guest, Profile, Follow, Block/Report & Suppor
         ]),
         findUnique: vi
           .fn()
-          .mockResolvedValue({ id: targetId, followersCount: 1, followingCount: 1 }),
+          .mockResolvedValue({
+            id: targetId,
+            displayId: '103356',
+            followersCount: 1,
+            followingCount: 1,
+          }),
       },
       userBlock: {
         upsert: vi.fn().mockResolvedValue({}),
@@ -352,7 +357,7 @@ describe('Sector 4 — Auth Google/Guest, Profile, Follow, Block/Report & Suppor
     expect(sendSupportEmail).toHaveBeenCalledWith({
       to: 'Lookstreamlive@gmail.com',
       fromEmail: 'user@example.com',
-      userId,
+      userId: '103356',
       ticketId: 'tkt_1',
       subject: 'Help',
       message: 'Need assistance please',

@@ -11,12 +11,16 @@ export class SupportService {
   ) {}
 
   async createTicket(input: CreateSupportTicketInput) {
-    const ticket = await this.supportRepo.createTicket(input);
+    const [ticket, displayId] = await Promise.all([
+      this.supportRepo.createTicket(input),
+      this.supportRepo.findUserDisplayId?.(input.userId).catch(() => null) ??
+        Promise.resolve(null),
+    ]);
     if (this.emailSender) {
       await this.emailSender.sendSupportEmail({
         to: this.supportEmail,
         fromEmail: input.email.trim().toLowerCase(),
-        userId: input.userId.trim(),
+        userId: displayId ?? input.userId.trim(),
         ticketId: ticket.ticketId,
         subject: input.subject.trim(),
         message: input.message.trim(),

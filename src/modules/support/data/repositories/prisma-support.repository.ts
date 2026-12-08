@@ -30,4 +30,14 @@ export class PrismaSupportRepository implements ISupportRepository {
       status: ticket.status,
     };
   }
+
+  async findUserDisplayId(userId: string): Promise<string | null> {
+    const trimmed = userId.trim();
+    if (!OBJECT_ID_REGEX.test(trimmed)) return null;
+    const user = await this.prisma.user?.findUnique({
+      where: { id: trimmed },
+      select: { displayId: true },
+    });
+    return user?.displayId ?? null;
+  }
 }
