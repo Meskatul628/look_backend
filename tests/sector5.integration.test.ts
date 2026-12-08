@@ -4,6 +4,8 @@ import { PrismaClient } from '@prisma/client';
 import { createApp } from '../src/app';
 import { createContainer } from '../src/core/di/container';
 import { signAccessToken } from '@core/utils/jwt';
+import { advanceLevelFromTopup, computeLevelStageProgress } from '@core/utils/level-progress';
+import { DEFAULT_LEVEL_RULES } from '@core/constants/economy-catalog';
 import { PrismaDiscoverRepository } from '@modules/discover/data/repositories/prisma-discover.repository';
 import { PrismaInvitationRepository } from '@modules/invitation/data/repositories/prisma-invitation.repository';
 import { PrismaRankingRepository } from '@modules/ranking/data/repositories/prisma-ranking.repository';
@@ -201,14 +203,15 @@ describe('Sector 5 — Discover, Ranking, My Level & Invitation Tests', () => {
     expect(groupBy).toHaveBeenCalledTimes(2);
   });
 
-  it('getMyLevelProgress calculates level progress and rules accurately', async () => {
+  it('getMyLevelProgress calculates per-stage recharge progress starting from 0 at each level', async () => {
     const mockPrisma = {
       user: {
         findUnique: vi.fn().mockResolvedValue({
           id: viewerId,
-          level: 0,
-          historicalTopup: 15_000,
-          historicalConsumption: 4_000,
+          level: 2,
+          historicalTopup: 30_000,
+          levelPoints: 0,
+          historicalConsumption: 30_000,
         }),
         update: vi.fn().mockResolvedValue({}),
       },
@@ -217,17 +220,21 @@ describe('Sector 5 — Discover, Ranking, My Level & Invitation Tests', () => {
 
     const repo = new PrismaWalletRepository(mockPrisma);
     const progress = (await repo.getMyLevelProgress(viewerId)) as Record<string, unknown>;
-    expect(progress.level).toBe(1);
-    expect(progress.points).toBe(15_000);
-    expect(progress.nextLevel).toBe(2);
-    expect(progress.remainingPoints).toBe(15_000);
+    expect(progress.level).toBe(2);
+    expect(progress.points).toBe(0);
+    expect(progress.nextLevel).toBe(3);
+    expect(progress.nextRequiredPoints).toBe(100_000);
+    expect(progress.remainingPoints).toBe(100_000);
+    expect(progress.progress).toBe(0);
     expect(Array.isArray(progress.rules)).toBe(true);
   });
 
-  it('GET /levels/me serves Lv0 for a new user and MAX for the top rule, using seeded DB rules', async () => {
+  it('GET /levels/me serves Lv0 for a new user, keeps Lv2 when coins are 0, and stays top-up-only', async () => {
     const dbRules = [
       { id: 'r0', level: 0, label: 'Lv0', requiredPoints: 0 },
       { id: 'r1', level: 1, label: 'Lv1', requiredPoints: 10_000 },
+      { id: 'r2', level: 2, label: 'Lv2', requiredPoints: 30_000 },
+      { id: 'r3', level: 3, label: 'Lv3', requiredPoints: 100_000 },
       { id: 'r20', level: 20, label: 'Lv20', requiredPoints: 1_000_000_000 },
     ];
     const findUnique = vi.fn();
@@ -245,6 +252,7 @@ describe('Sector 5 — Discover, Ranking, My Level & Invitation Tests', () => {
       id: viewerId,
       level: 0,
       historicalTopup: 0,
+      levelPoints: 0,
       historicalConsumption: 0,
     });
     const fresh = await request(app)
@@ -264,29 +272,55 @@ describe('Sector 5 — Discover, Ranking, My Level & Invitation Tests', () => {
     expect(fresh.body.data.rules).toEqual([
       { level: 0, label: 'Lv0', requiredPoints: 0 },
       { level: 1, label: 'Lv1', requiredPoints: 10_000 },
+      { level: 2, label: 'Lv2', requiredPoints: 30_000 },
+      { level: 3, label: 'Lv3', requiredPoints: 100_000 },
       { level: 20, label: 'Lv20', requiredPoints: 1_000_000_000 },
     ]);
     expect(userUpdate).not.toHaveBeenCalled();
 
-    // Consumption above top-up decides the level; a stale stored level is repaired.
+    // High consumption never promotes or downgrades level; stored level + stage recharge decide progress.
     findUnique.mockResolvedValueOnce({
       id: viewerId,
-      level: 1,
-      historicalTopup: 20_000,
-      historicalConsumption: 1_500_000_000,
+      level: 2,
+      historicalTopup: 30_000,
+      levelPoints: 25_000,
+      historicalConsumption: 2_000_000_000,
     });
-    const maxed = await request(app)
+    const stageProgress = await request(app)
       .get('/api/v1/levels/me')
       .set('Authorization', `Bearer ${token}`);
-    expect(maxed.status).toBe(200);
-    expect(maxed.body.data).toMatchObject({
-      level: 20,
-      points: 1_500_000_000,
-      remainingPoints: 0,
-      isMax: true,
-      progress: 1,
+    expect(stageProgress.status).toBe(200);
+    expect(stageProgress.body.data).toMatchObject({
+      level: 2,
+      points: 25_000,
+      nextLevel: 3,
+      nextRequiredPoints: 100_000,
+      remainingPoints: 75_000,
+      isMax: false,
+      progress: 0.25,
     });
-    expect(userUpdate).toHaveBeenCalledWith({ where: { id: viewerId }, data: { level: 20 } });
+    expect(userUpdate).not.toHaveBeenCalled();
+  });
+
+  it('advanceLevelFromTopup resets stage progress to 0 upon level-up and never downgrades', () => {
+    const lv1 = advanceLevelFromTopup(0, 0, 10_000, DEFAULT_LEVEL_RULES);
+    expect(lv1).toEqual({ level: 1, levelPoints: 0 });
+
+    const lv2 = advanceLevelFromTopup(lv1.level, lv1.levelPoints, 30_000, DEFAULT_LEVEL_RULES);
+    expect(lv2).toEqual({ level: 2, levelPoints: 0 });
+
+    const progressAfterLv2 = computeLevelStageProgress(lv2.level, lv2.levelPoints, DEFAULT_LEVEL_RULES);
+    expect(progressAfterLv2).toMatchObject({
+      level: 2,
+      points: 0,
+      nextLevel: 3,
+      nextRequiredPoints: 100_000,
+      remainingPoints: 100_000,
+      progress: 0,
+    });
+
+    const multi = advanceLevelFromTopup(0, 0, 50_000, DEFAULT_LEVEL_RULES);
+    expect(multi).toEqual({ level: 2, levelPoints: 10_000 });
   });
 
   it('getMyInvitation aggregates referral code and earned bonus diamonds', async () => {

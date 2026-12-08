@@ -5,7 +5,6 @@ import { ErrorCodes } from '@core/constants/error-codes';
 import { BadRequestError, ForbiddenError, NotFoundError } from '@core/errors/app-error';
 import { IRealtimePublisher } from '@core/interfaces/realtime-publisher';
 import { SocketEvents } from '@core/socket/socket-events';
-import { loadLevelRules, resolveLevelAfterConsumption } from '@core/utils/level-progress';
 import { assertNotBlocked } from '@core/utils/user-block';
 import { OBJECT_ID_REGEX } from '@core/validators/common.validator';
 import { CreateWithdrawInput, SendGiftInput } from '../../domain/entities/wallet.entity';
@@ -49,7 +48,7 @@ export async function executeSendGift(
   await assertNotBlocked(prisma, senderId, recipientId, 'You cannot send gifts to this user.');
 
   const result = await prisma.$transaction(async (tx) => {
-    const [gift, sender, recipient, rules] = await Promise.all([
+    const [gift, sender, recipient] = await Promise.all([
       tx.giftCatalogItem.findUnique({ where: { id: giftId } }),
       tx.user.findUnique({
         where: { id: senderId },
@@ -59,7 +58,6 @@ export async function executeSendGift(
         where: { id: recipientId },
         select: { id: true },
       }),
-      loadLevelRules(tx),
     ]);
 
     if (!gift || !gift.isActive) throw new NotFoundError('Gift item not found');
@@ -89,13 +87,10 @@ export async function executeSendGift(
       create: { userId: recipientId, diamonds: 0, beans: beansEarned },
     });
 
-    const nextLevel = resolveLevelAfterConsumption(sender, totalCoins, rules);
-
     await tx.user.update({
       where: { id: senderId },
       data: {
         historicalConsumption: { increment: totalCoins },
-        level: nextLevel,
       },
     });
 
@@ -150,8 +145,8 @@ export async function executeSendGift(
       diamonds: updatedSenderWallet.diamonds,
       beans: updatedSenderWallet.beans,
       recipientBeans: updatedRecipientWallet.beans,
-      level: nextLevel,
-      levelUp: nextLevel > sender.level,
+      level: sender.level,
+      levelUp: false,
     };
   });
 

@@ -2,7 +2,6 @@ import { PrismaClient } from '@prisma/client';
 import {
   DEFAULT_LEVEL_RULES,
   LevelRuleConfig,
-  resolveLevelFromPoints,
 } from '@core/constants/economy-catalog';
 
 /** Works with both the root client and an interactive transaction client. */
@@ -53,49 +52,72 @@ export async function loadLevelRules(db: LevelRuleReader): Promise<LevelRuleConf
   return resolved;
 }
 
-/** Level points are the larger of lifetime top-up and lifetime consumption. */
-export function resolveLevelPoints(historicalTopup: number, historicalConsumption: number): number {
-  return Math.max(historicalTopup, historicalConsumption);
-}
-
-/** Level a user holds after spending `spent` more diamonds (gift, video call, ...). */
-export function resolveLevelAfterConsumption(
-  user: { historicalTopup: number; historicalConsumption: number },
-  spent: number,
-  rules: readonly LevelRuleConfig[],
-): number {
-  const points = resolveLevelPoints(user.historicalTopup, user.historicalConsumption + spent);
-  return resolveLevelFromPoints(points, rules);
-}
-
-export function computeLevelProgress(
-  points: number,
-  rules: readonly LevelRuleConfig[],
-): LevelProgress {
-  let currentIdx = 0;
+function findLevelRuleIndex(level: number, rules: readonly LevelRuleConfig[]): number {
+  if (rules.length === 0) return 0;
+  let matchedIdx = 0;
   for (let i = 0; i < rules.length; i += 1) {
-    if (points >= rules[i].requiredPoints) {
-      currentIdx = i;
+    if (rules[i].level === level) return i;
+    if (rules[i].level < level) matchedIdx = i;
+  }
+  return matchedIdx;
+}
+
+/**
+ * Advances level strictly from top-ups/recharges, resetting stage progress to 0
+ * each time a new level threshold is crossed (and never downgrading).
+ */
+export function advanceLevelFromTopup(
+  currentLevel: number,
+  currentLevelPoints: number,
+  topupAmount: number,
+  rules: readonly LevelRuleConfig[],
+): { level: number; levelPoints: number } {
+  const effectiveRules = rules.length > 0 ? rules : DEFAULT_LEVEL_RULES;
+  let idx = findLevelRuleIndex(currentLevel, effectiveRules);
+  let remaining = Math.max(0, currentLevelPoints) + Math.max(0, topupAmount);
+
+  while (idx < effectiveRules.length - 1) {
+    const nextRule = effectiveRules[idx + 1];
+    if (nextRule.requiredPoints > 0 && remaining >= nextRule.requiredPoints) {
+      remaining -= nextRule.requiredPoints;
+      idx += 1;
+    } else {
+      break;
     }
   }
 
-  const currentRule = rules[currentIdx];
-  const isMax = currentIdx >= rules.length - 1;
-  const nextRule = isMax ? currentRule : rules[currentIdx + 1];
-  const span = nextRule.requiredPoints - currentRule.requiredPoints;
+  return {
+    level: Math.max(currentLevel, effectiveRules[idx].level),
+    levelPoints: remaining,
+  };
+}
+
+/** Computes per-level recharge progress starting from 0 toward the next level's target. */
+export function computeLevelStageProgress(
+  level: number,
+  levelPoints: number,
+  rules: readonly LevelRuleConfig[],
+): LevelProgress {
+  const effectiveRules = rules.length > 0 ? rules : DEFAULT_LEVEL_RULES;
+  const resolved = advanceLevelFromTopup(level, levelPoints, 0, effectiveRules);
+  const currentIdx = findLevelRuleIndex(resolved.level, effectiveRules);
+  const currentRule = effectiveRules[currentIdx];
+  const isMax = currentIdx >= effectiveRules.length - 1;
+  const nextRule = isMax ? currentRule : effectiveRules[currentIdx + 1];
+  const target = nextRule.requiredPoints;
 
   return {
     level: currentRule.level,
     label: currentRule.label,
-    points,
+    points: resolved.levelPoints,
     nextLevel: nextRule.level,
     nextLabel: nextRule.label,
-    nextRequiredPoints: nextRule.requiredPoints,
-    remainingPoints: isMax ? 0 : Math.max(0, nextRule.requiredPoints - points),
+    nextRequiredPoints: target,
+    remainingPoints: isMax ? 0 : Math.max(0, target - resolved.levelPoints),
     isMax,
     progress:
-      isMax || span <= 0
+      isMax || target <= 0
         ? 1
-        : Math.min(1, Math.max(0, (points - currentRule.requiredPoints) / span)),
+        : Math.min(1, Math.max(0, resolved.levelPoints / target)),
   };
 }

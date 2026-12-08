@@ -82,7 +82,14 @@ describe('Sector 6 — Wallet, Top-Up, Gifts, Withdraw & Reseller Tests', () => 
     expect(result.alreadyVerified).toBe(false);
     expect(result.balance.diamonds).toBe(13200);
     expect(result.balance.level).toBe(1);
-    expect(userUpdate).toHaveBeenCalledTimes(1);
+    expect(userUpdate).toHaveBeenCalledWith({
+      where: { id: userId },
+      data: {
+        historicalTopup: { increment: 13200 },
+        level: 1,
+        levelPoints: 3200,
+      },
+    });
     expect(walletTxCreate).toHaveBeenCalledTimes(1);
   });
 

@@ -9,9 +9,9 @@ import {
   TopUpPaymentConfig,
   TopUpStatus,
 } from '@prisma/client';
-import { DEFAULT_TOPUP_PACKAGES, resolveLevelFromPoints } from '@core/constants/economy-catalog';
+import { DEFAULT_TOPUP_PACKAGES } from '@core/constants/economy-catalog';
 import { BadRequestError, NotFoundError } from '@core/errors/app-error';
-import { loadLevelRules, resolveLevelPoints } from '@core/utils/level-progress';
+import { advanceLevelFromTopup, loadLevelRules } from '@core/utils/level-progress';
 import { OBJECT_ID_REGEX } from '@core/validators/common.validator';
 import { CreateTopUpOrderInput } from '../../domain/entities/wallet.entity';
 
@@ -230,6 +230,7 @@ export async function creditTopUpOrderInTx(
     level: number;
     vipTier: string | null;
     historicalTopup: number;
+    levelPoints?: number | null;
     historicalConsumption: number;
   },
   options: { statusMessage: string; gatewayTxnId?: string | null },
@@ -241,17 +242,19 @@ export async function creditTopUpOrderInTx(
   });
 
   const rules = await loadLevelRules(tx);
-  const points = resolveLevelPoints(
-    user.historicalTopup + order.amount,
-    user.historicalConsumption,
+  const { level: nextLevel, levelPoints: nextLevelPoints } = advanceLevelFromTopup(
+    user.level,
+    user.levelPoints ?? 0,
+    order.amount,
+    rules,
   );
-  const nextLevel = resolveLevelFromPoints(points, rules);
 
   await tx.user.update({
     where: { id: user.id },
     data: {
       historicalTopup: { increment: order.amount },
       level: nextLevel,
+      levelPoints: nextLevelPoints,
     },
   });
 
@@ -312,6 +315,7 @@ export async function verifyUserTopUpPurchase(
         level: true,
         vipTier: true,
         historicalTopup: true,
+        levelPoints: true,
         historicalConsumption: true,
       },
     });

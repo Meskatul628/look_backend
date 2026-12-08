@@ -41,6 +41,7 @@ model User {
   isVip                 Boolean              @default(false)
   vipTier               String?
   historicalTopup       Int                  @default(0)
+  levelPoints           Int                  @default(0)
   historicalConsumption Int                  @default(0)
   followersCount        Int                  @default(0)
   followingCount        Int                  @default(0)

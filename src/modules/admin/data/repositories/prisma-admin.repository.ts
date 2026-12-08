@@ -449,6 +449,7 @@ export class PrismaAdminRepository implements IAdminRepository {
           level: true,
           vipTier: true,
           historicalTopup: true,
+          levelPoints: true,
           historicalConsumption: true,
         },
       });

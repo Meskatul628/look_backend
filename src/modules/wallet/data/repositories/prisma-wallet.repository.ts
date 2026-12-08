@@ -2,9 +2,8 @@ import { PrismaClient } from '@prisma/client';
 import { NotFoundError } from '@core/errors/app-error';
 import { IRealtimePublisher } from '@core/interfaces/realtime-publisher';
 import {
-  computeLevelProgress,
+  computeLevelStageProgress,
   loadLevelRules,
-  resolveLevelPoints,
 } from '@core/utils/level-progress';
 import {
   CreateTopUpOrderInput,
@@ -120,6 +119,7 @@ export class PrismaWalletRepository implements IWalletRepository {
           id: true,
           level: true,
           historicalTopup: true,
+          levelPoints: true,
           historicalConsumption: true,
         },
       }),
@@ -130,20 +130,23 @@ export class PrismaWalletRepository implements IWalletRepository {
       throw new NotFoundError('User not found');
     }
 
-    const points = resolveLevelPoints(user.historicalTopup, user.historicalConsumption);
-    const current = computeLevelProgress(points, rules);
+    const storedPoints = Math.max(0, user.levelPoints ?? 0);
+    const current = computeLevelStageProgress(user.level, storedPoints, rules);
 
-    if (user.level !== current.level) {
+    if (current.level > user.level || current.points !== storedPoints) {
       await this.prisma.user.update({
         where: { id: user.id },
-        data: { level: current.level },
+        data: {
+          level: Math.max(user.level, current.level),
+          levelPoints: current.points,
+        },
       });
     }
 
     return {
       level: current.level,
       label: current.label,
-      points,
+      points: current.points,
       historicalTopup: user.historicalTopup,
       historicalConsumption: user.historicalConsumption,
       nextLevel: current.nextLevel,

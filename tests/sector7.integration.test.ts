@@ -184,12 +184,12 @@ describe('Sector 7 — Live Streaming, PK Battle, Multi-Guest & Socket.IO Tests'
     const record = await repo.startPrivateCall(viewerId, roomId);
 
     expect(record.remainingDiamonds).toBe(440);
-    // 9,950 + 60 = 10,010 consumption points crosses the Lv1 threshold (10,000).
-    expect(record.level).toBe(1);
-    expect(record.levelUp).toBe(true);
+    // Consumption never alters user level (top-ups only).
+    expect(record.level).toBe(0);
+    expect(record.levelUp).toBe(false);
     expect(userUpdate).toHaveBeenCalledWith({
       where: { id: viewerId },
-      data: { historicalConsumption: { increment: 60 }, level: 1 },
+      data: { historicalConsumption: { increment: 60 } },
     });
     expect(walletTxCreateMany).toHaveBeenCalledTimes(1);
   });
