@@ -24,6 +24,12 @@ import {
   ListAdminResellersResult,
 } from '../entities/admin-reseller.entity';
 import {
+  AdminReportEntity,
+  AdminReportStatus,
+  ListAdminReportsFilter,
+  ListAdminReportsResult,
+} from '../entities/admin-report.entity';
+import {
   AdminUserEntity,
   BanAdminUserInput,
   ListAdminUsersFilter,
@@ -91,4 +97,7 @@ export interface IAdminRepository {
     role: UserRole,
   ): Promise<AdminUserEntity>;
   updateUserVip(targetUserId: string, input: UpdateAdminUserVipInput): Promise<AdminUserEntity>;
+
+  listReports(filter?: ListAdminReportsFilter): Promise<ListAdminReportsResult>;
+  updateReportStatus(reportId: string, status: AdminReportStatus): Promise<AdminReportEntity>;
 }

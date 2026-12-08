@@ -17,6 +17,7 @@ import {
   createAdminOfferSchema,
   createAdminTopUpPackageSchema,
   listAdminOffersQuerySchema,
+  listAdminReportsQuerySchema,
   listAdminResellersQuerySchema,
   listAdminTopUpOrdersQuerySchema,
   listAdminTopUpPackagesQuerySchema,
@@ -24,6 +25,7 @@ import {
   listAdminWithdrawsQuerySchema,
   rejectAdminTopUpOrderSchema,
   updateAdminOfferSchema,
+  updateAdminReportStatusSchema,
   updateAdminTopUpPackageSchema,
   updateAdminUserRoleSchema,
   updateAdminUserVipSchema,
@@ -42,6 +44,7 @@ export function createAdminRoutes(
   const withdrawParams = objectIdParamSchema('withdrawId');
   const resellerParams = objectIdParamSchema('applicationId');
   const userParams = objectIdParamSchema('userId');
+  const reportParams = objectIdParamSchema('reportId');
 
   router.use(
     authMiddleware,
@@ -185,6 +188,17 @@ export function createAdminRoutes(
     '/users/:userId/vip',
     validateRequest({ params: userParams, body: updateAdminUserVipSchema }),
     asyncHandler(controller.updateUserVip),
+  );
+
+  router.get(
+    '/reports',
+    validateRequest({ query: listAdminReportsQuerySchema }),
+    asyncHandler(controller.listReports),
+  );
+  router.patch(
+    '/reports/:reportId/status',
+    validateRequest({ params: reportParams, body: updateAdminReportStatusSchema }),
+    asyncHandler(controller.updateReportStatus),
   );
 
   return router;

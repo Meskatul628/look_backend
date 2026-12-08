@@ -45,6 +45,12 @@ import {
   ListAdminResellersResult,
 } from '../../domain/entities/admin-reseller.entity';
 import {
+  AdminReportEntity,
+  AdminReportStatus,
+  ListAdminReportsFilter,
+  ListAdminReportsResult,
+} from '../../domain/entities/admin-report.entity';
+import {
   AdminUserEntity,
   BanAdminUserInput,
   ListAdminUsersFilter,
@@ -59,6 +65,10 @@ import {
   UpdateAdminWithdrawConfigInput,
 } from '../../domain/entities/admin-withdraw.entity';
 import { IAdminRepository } from '../../domain/repositories/admin.repository';
+import {
+  listAdminReports,
+  updateAdminReportStatus,
+} from './prisma-admin-reports.helper';
 
 const OBJECT_ID_REGEX = /^[a-fA-F0-9]{24}$/;
 
@@ -1160,5 +1170,13 @@ export class PrismaAdminRepository implements IAdminRepository {
       include: { wallet: { select: { diamonds: true, beans: true } } },
     });
     return this.toAdminUserEntity(updated);
+  }
+
+  listReports(filter?: ListAdminReportsFilter): Promise<ListAdminReportsResult> {
+    return listAdminReports(this.prisma, filter);
+  }
+
+  updateReportStatus(reportId: string, status: AdminReportStatus): Promise<AdminReportEntity> {
+    return updateAdminReportStatus(this.prisma, reportId, status);
   }
 }

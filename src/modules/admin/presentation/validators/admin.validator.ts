@@ -131,3 +131,14 @@ export const updateAdminUserVipSchema = z.object({
   isVip: z.boolean(),
   vipTier: z.string().trim().max(40).nullable().optional(),
 });
+
+export const listAdminReportsQuerySchema = z.object({
+  status: z.enum(['ALL', 'OPEN', 'REVIEWED', 'DISMISSED']).optional(),
+  search: z.string().trim().max(100).optional(),
+  page: z.coerce.number().int().min(1).optional(),
+  limit: z.coerce.number().int().min(1).max(100).optional(),
+});
+
+export const updateAdminReportStatusSchema = z.object({
+  status: z.enum(['OPEN', 'REVIEWED', 'DISMISSED']),
+});

@@ -1,7 +1,8 @@
 import { Prisma, PrismaClient } from '@prisma/client';
-import { NotFoundError } from '@core/errors/app-error';
+import { ForbiddenError, NotFoundError } from '@core/errors/app-error';
 import { IPresenceTracker } from '@core/interfaces/presence-tracker';
 import { IRealtimePublisher } from '@core/interfaces/realtime-publisher';
+import { isBlockedBetween } from '@core/utils/user-block';
 import {
   ChatMessageEntity,
   ConversationMessagesEntity,
@@ -37,21 +38,41 @@ export class PrismaMessageRepository implements IMessageRepository {
   async listConversations(userId: string): Promise<ConversationSummaryEntity[]> {
     assertObjectId(userId, 'userId');
 
-    const conversations = await this.prisma.conversation.findMany({
-      where: { participantIds: { has: userId } },
-      orderBy: { lastMessageAt: 'desc' },
-      take: 100,
-    });
+    const [conversations, blocks] = await Promise.all([
+      this.prisma.conversation.findMany({
+        where: { participantIds: { has: userId } },
+        orderBy: { lastMessageAt: 'desc' },
+        take: 100,
+      }),
+      this.prisma.userBlock
+        ? this.prisma.userBlock.findMany({
+            where: { OR: [{ blockerId: userId }, { blockedUserId: userId }] },
+            select: { blockerId: true, blockedUserId: true },
+          })
+        : Promise.resolve([]),
+    ]);
     if (conversations.length === 0) return [];
+
+    const blockedIds = new Set<string>();
+    for (const b of blocks) {
+      if (b.blockerId !== userId) blockedIds.add(b.blockerId);
+      if (b.blockedUserId !== userId) blockedIds.add(b.blockedUserId);
+    }
+
+    const visibleConversations = conversations.filter((c) => {
+      const peerId = c.participantIds.find((id) => id !== userId);
+      return Boolean(peerId && !blockedIds.has(peerId));
+    });
+    if (visibleConversations.length === 0) return [];
 
     const peerIds = Array.from(
       new Set(
-        conversations
+        visibleConversations
           .map((c) => c.participantIds.find((id) => id !== userId))
           .filter((id): id is string => Boolean(id)),
       ),
     );
-    const convIds = conversations.map((c) => c.id);
+    const convIds = visibleConversations.map((c) => c.id);
 
     const [peers, unreadMessages, latestOutgoingMessages] = await Promise.all([
       this.prisma.user.findMany({ where: { id: { in: peerIds } }, select: PEER_SELECT }),
@@ -83,7 +104,7 @@ export class PrismaMessageRepository implements IMessageRepository {
     }
 
     const results: ConversationSummaryEntity[] = [];
-    for (const conv of conversations) {
+    for (const conv of visibleConversations) {
       const peerId = conv.participantIds.find((id) => id !== userId);
       if (!peerId) continue;
       const peer = peerMap.get(peerId);
@@ -159,6 +180,10 @@ export class PrismaMessageRepository implements IMessageRepository {
 
     const peer = await this.prisma.user.findUnique({ where: { id: peerId }, select: PEER_SELECT });
     if (!peer) throw new NotFoundError('User not found');
+
+    if (this.prisma.userBlock && (await isBlockedBetween(this.prisma, userId, peerId))) {
+      throw new ForbiddenError('Messaging is unavailable for this user');
+    }
 
     const conversation = await this.prisma.conversation.findFirst({
       where: { AND: [{ participantIds: { has: userId } }, { participantIds: { has: peerId } }] },

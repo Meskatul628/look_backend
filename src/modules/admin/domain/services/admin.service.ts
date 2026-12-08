@@ -25,6 +25,12 @@ import {
   ListAdminResellersResult,
 } from '../entities/admin-reseller.entity';
 import {
+  AdminReportEntity,
+  AdminReportStatus,
+  ListAdminReportsFilter,
+  ListAdminReportsResult,
+} from '../entities/admin-report.entity';
+import {
   AdminUserEntity,
   BanAdminUserInput,
   ListAdminUsersFilter,
@@ -282,5 +288,13 @@ export class AdminService {
 
   updateUserVip(targetUserId: string, input: UpdateAdminUserVipInput): Promise<AdminUserEntity> {
     return this.repo.updateUserVip(targetUserId, input);
+  }
+
+  listReports(filter?: ListAdminReportsFilter): Promise<ListAdminReportsResult> {
+    return this.repo.listReports(filter);
+  }
+
+  updateReportStatus(reportId: string, status: AdminReportStatus): Promise<AdminReportEntity> {
+    return this.repo.updateReportStatus(reportId, status);
   }
 }

@@ -7,6 +7,7 @@ import {
 } from '@prisma/client';
 import { Request, Response } from 'express';
 import { sendSuccess } from '@core/utils/api-response';
+import { AdminReportStatus } from '../../domain/entities/admin-report.entity';
 import { AdminUserStandingFilter } from '../../domain/entities/admin-user.entity';
 import { AdminService } from '../../domain/services/admin.service';
 
@@ -235,5 +236,28 @@ export class AdminController {
   updateUserVip = async (req: Request, res: Response): Promise<void> => {
     const updated = await this.adminService.updateUserVip(req.params.userId, req.body);
     sendSuccess(res, updated, 'User VIP status updated');
+  };
+
+  listReports = async (req: Request, res: Response): Promise<void> => {
+    const status = req.query.status as AdminReportStatus | 'ALL' | undefined;
+    const search = req.query.search as string | undefined;
+    const page = req.query.page ? Number(req.query.page) : undefined;
+    const limit = req.query.limit ? Number(req.query.limit) : undefined;
+
+    const result = await this.adminService.listReports({
+      ...(status ? { status } : {}),
+      ...(search ? { search } : {}),
+      ...(page ? { page } : {}),
+      ...(limit ? { limit } : {}),
+    });
+    sendSuccess(res, result);
+  };
+
+  updateReportStatus = async (req: Request, res: Response): Promise<void> => {
+    const updated = await this.adminService.updateReportStatus(
+      req.params.reportId,
+      req.body.status,
+    );
+    sendSuccess(res, updated, 'Report status updated');
   };
 }
