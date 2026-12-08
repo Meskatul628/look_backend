@@ -25,6 +25,7 @@ const envSchema = z
     SMTP_PORT: z.coerce.number().int().positive().default(465),
     EMAIL_USER: z.string().default(''),
     EMAIL_PASS: z.string().default(''),
+    SUPPORT_EMAIL: z.string().email().default('Lookstreamlive@gmail.com'),
     STORAGE_PROVIDER: z.enum(['local', 's3', 'cloudinary']).default('local'),
     UPLOAD_DIR: z.string().default('./uploads'),
     S3_BUCKET: z.string().default(''),

@@ -1,10 +1,19 @@
 import nodemailer, { Transporter } from 'nodemailer';
 import { env } from '../config/env';
 import { AppError } from '../errors/app-error';
-import { IOtpSender } from '../interfaces/otp-sender';
+import { IOtpSender, ISupportEmailSender, SupportEmailParams } from '../interfaces/otp-sender';
 import { logger } from '../logger/logger';
 
-export class SmtpOtpProvider implements IOtpSender {
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+export class SmtpOtpProvider implements IOtpSender, ISupportEmailSender {
   private readonly transporter: Transporter;
 
   constructor() {
@@ -67,6 +76,45 @@ export class SmtpOtpProvider implements IOtpSender {
     logger.info(
       { target: params.target, purpose: params.purpose },
       'OTP email sent via SmtpOtpProvider',
+    );
+  }
+
+  async sendSupportEmail(params: SupportEmailParams): Promise<void> {
+    const shortId = params.ticketId.slice(-6).toUpperCase();
+    const safeEmail = escapeHtml(params.fromEmail);
+    const safeUserId = escapeHtml(params.userId);
+    const safeSubject = escapeHtml(params.subject);
+    const safeMessage = escapeHtml(params.message).replace(/\n/g, '<br/>');
+
+    await this.transporter.sendMail({
+      from: `"Look App Support" <${env.EMAIL_USER}>`,
+      to: params.to,
+      replyTo: params.fromEmail,
+      subject: `[Look Support #${shortId}] ${params.subject}`,
+      text: [
+        `Ticket ID: ${params.ticketId}`,
+        `From User Email: ${params.fromEmail}`,
+        `User ID: ${params.userId}`,
+        `Subject: ${params.subject}`,
+        '',
+        params.message,
+      ].join('\n'),
+      html: `
+        <div style="font-family:Arial,sans-serif;max-width:560px;margin:0 auto;padding:24px;border:1px solid #eceef4;border-radius:14px;">
+          <h2 style="margin:0 0 12px;color:#FF1F6D;">Customer Service Message (#${shortId})</h2>
+          <p style="margin:4px 0;color:#4a4a5a;font-size:13px;"><strong>From:</strong> ${safeEmail}</p>
+          <p style="margin:4px 0;color:#4a4a5a;font-size:13px;"><strong>User ID:</strong> ${safeUserId}</p>
+          <p style="margin:4px 0 16px;color:#4a4a5a;font-size:13px;"><strong>Subject:</strong> ${safeSubject}</p>
+          <div style="padding:16px;background:#f8f9fb;border-radius:10px;color:#1e1e2d;font-size:14px;line-height:1.6;">
+            ${safeMessage}
+          </div>
+        </div>
+      `,
+    });
+
+    logger.info(
+      { ticketId: params.ticketId, to: params.to, fromEmail: params.fromEmail },
+      'Support email sent via SmtpOtpProvider',
     );
   }
 }

@@ -1,3 +1,16 @@
+export interface SupportEmailParams {
+  to: string;
+  fromEmail: string;
+  userId: string;
+  ticketId: string;
+  subject: string;
+  message: string;
+}
+
+export interface ISupportEmailSender {
+  sendSupportEmail(params: SupportEmailParams): Promise<void>;
+}
+
 export interface IOtpSender {
   sendOtp(params: {
     target: string;

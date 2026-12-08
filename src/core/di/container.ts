@@ -45,7 +45,7 @@ import { PrismaPresenceStore } from '../database/prisma-presence.store';
 import { IGoogleTokenVerifier } from '../interfaces/google-token-verifier';
 import { IJobQueue } from '../interfaces/job-queue';
 import { ILiveTokenProvider } from '../interfaces/live-token-provider';
-import { IOtpSender } from '../interfaces/otp-sender';
+import { IOtpSender, ISupportEmailSender } from '../interfaces/otp-sender';
 import { IPresenceStore } from '../interfaces/presence-tracker';
 import { IStorageProvider } from '../interfaces/storage-provider';
 import { ForbiddenError } from '../errors/app-error';
@@ -113,6 +113,10 @@ export interface ContainerOverrides {
   errorTracker?: IErrorTracker;
   checkDatabaseHealth?: () => Promise<boolean>;
   loadAccountStatus?: AccountStatusLoader;
+}
+
+function isSupportEmailSender(candidate: unknown): candidate is ISupportEmailSender {
+  return typeof (candidate as ISupportEmailSender | undefined)?.sendSupportEmail === 'function';
 }
 
 export function createContainer(overrides: ContainerOverrides = {}): AppContainer {
@@ -232,6 +236,8 @@ export function createContainer(overrides: ContainerOverrides = {}): AppContaine
     getSenderSummary: (userId) => liveService.getSenderSummary(userId),
   };
 
+  const supportEmailSender = isSupportEmailSender(baseOtpSender) ? baseOtpSender : undefined;
+
   return {
     liveTokenProvider,
     otpSender,
@@ -263,7 +269,9 @@ export function createContainer(overrides: ContainerOverrides = {}): AppContaine
       ranking: new RankingController(new RankingService(rankingRepo)),
       invitation: new InvitationController(new InvitationService(invitationRepo)),
       reseller: new ResellerController(new ResellerService(resellerRepo)),
-      support: new SupportController(new SupportService(supportRepo)),
+      support: new SupportController(
+        new SupportService(supportRepo, supportEmailSender, env.SUPPORT_EMAIL),
+      ),
     },
   };
 }

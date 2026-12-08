@@ -7,6 +7,7 @@ import { hashPassword, sha256, verifyPassword } from '@core/utils/crypto';
 import { signAccessToken, verifyAccessToken, verifyRefreshToken } from '@core/utils/jwt';
 import { PrismaAuthRepository } from '@modules/auth/data/repositories/prisma-auth.repository';
 import { PrismaSupportRepository } from '@modules/support/data/repositories/prisma-support.repository';
+import { SupportService } from '@modules/support/domain/services/support.service';
 import { PrismaUserRepository } from '@modules/user/data/repositories/prisma-user.repository';
 
 describe('Sector 4 — Auth Google/Guest, Profile, Follow, Block/Report & Support', () => {
@@ -334,14 +335,28 @@ describe('Sector 4 — Auth Google/Guest, Profile, Follow, Block/Report & Suppor
     });
 
     const supportRepo = new PrismaSupportRepository(mockPrisma);
+    const sendSupportEmail = vi.fn().mockResolvedValue(undefined);
+    const supportService = new SupportService(
+      supportRepo,
+      { sendSupportEmail },
+      'Lookstreamlive@gmail.com',
+    );
     expect(
-      await supportRepo.createTicket({
+      await supportService.createTicket({
         userId,
         email: 'user@example.com',
         subject: 'Help',
         message: 'Need assistance please',
       }),
     ).toEqual({ ticketId: 'tkt_1', status: 'OPEN' });
+    expect(sendSupportEmail).toHaveBeenCalledWith({
+      to: 'Lookstreamlive@gmail.com',
+      fromEmail: 'user@example.com',
+      userId,
+      ticketId: 'tkt_1',
+      subject: 'Help',
+      message: 'Need assistance please',
+    });
   });
 
   it('validates Sector 4 HTTP routes via Supertest and createApp(container)', async () => {
