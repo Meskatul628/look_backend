@@ -317,3 +317,23 @@ describe('Per-minute guest billing', () => {
     );
   });
 });
+
+describe('GET /live/config', () => {
+  it('returns the live provider for signed-in users only', async () => {
+    const request = (await import('supertest')).default;
+    const { createApp } = await import('../src/app');
+    const { createContainer } = await import('../src/core/di/container');
+    const { signAccessToken } = await import('@core/utils/jwt');
+    const app = createApp(createContainer({ prisma: {} as never }));
+
+    const anon = await request(app).get('/api/v1/live/config');
+    expect(anon.status).toBe(401);
+
+    const token = signAccessToken({ sub: hostId, role: 'USER', isGuest: false });
+    const res = await request(app)
+      .get('/api/v1/live/config')
+      .set('Authorization', `Bearer ${token}`);
+    expect(res.status).toBe(200);
+    expect(res.body.data).toMatchObject({ provider: 'mock', appId: '', maxGuests: 4 });
+  });
+});
