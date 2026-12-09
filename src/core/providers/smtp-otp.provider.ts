@@ -84,6 +84,21 @@ export class SmtpOtpProvider implements IOtpSender, ISupportEmailSender {
     const safeUserId = escapeHtml(params.userId);
     const safeSubject = escapeHtml(params.subject);
     const safeMessage = escapeHtml(params.message).replace(/\n/g, '<br/>');
+    const attachments = (params.attachments ?? []).map((a, i) => ({
+      filename: a.filename,
+      content: a.content,
+      contentType: a.contentType,
+      cid: `support-image-${i}`,
+    }));
+    const imagesHtml = attachments.length
+      ? `<p style="margin:16px 0 8px;color:#4a4a5a;font-size:13px;"><strong>Attached Images (${attachments.length}):</strong></p>
+          ${attachments
+            .map(
+              (a) =>
+                `<img src="cid:${a.cid}" alt="${escapeHtml(a.filename)}" style="max-width:100%;border-radius:10px;margin:6px 0;display:block;"/>`,
+            )
+            .join('')}`
+      : '';
 
     await this.transporter.sendMail({
       from: `"Look App Support" <${env.EMAIL_USER}>`,
@@ -106,8 +121,10 @@ export class SmtpOtpProvider implements IOtpSender, ISupportEmailSender {
           <div style="padding:16px;background:#f8f9fb;border-radius:10px;color:#1e1e2d;font-size:14px;line-height:1.6;">
             ${safeMessage}
           </div>
+          ${imagesHtml}
         </div>
       `,
+      attachments,
     });
 
     logger.info(

@@ -8,3 +8,10 @@ export const createRoomSchema = z.object({
 export const togglePkSchema = z.object({
   opponentHostId: z.string().optional(),
 });
+
+export const guestTargetSchema = z.object({
+  userId: z
+    .string()
+    .trim()
+    .regex(/^[a-fA-F0-9]{24}$/, 'Invalid userId'),
+});

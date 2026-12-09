@@ -5,6 +5,7 @@ export interface SupportEmailParams {
   ticketId: string;
   subject: string;
   message: string;
+  attachments?: { filename: string; content: Buffer; contentType: string }[];
 }
 
 export interface ISupportEmailSender {

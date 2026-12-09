@@ -26,6 +26,7 @@ import {
   rejectAdminTopUpOrderSchema,
   updateAdminOfferSchema,
   updateAdminReportStatusSchema,
+  updateAdminLegalConfigSchema,
   updateAdminTopUpPackageSchema,
   updateAdminUserRoleSchema,
   updateAdminUserVipSchema,
@@ -199,6 +200,13 @@ export function createAdminRoutes(
     '/reports/:reportId/status',
     validateRequest({ params: reportParams, body: updateAdminReportStatusSchema }),
     asyncHandler(controller.updateReportStatus),
+  );
+
+  router.get('/legal', asyncHandler(controller.getLegalConfig));
+  router.put(
+    '/legal',
+    validateRequest({ body: updateAdminLegalConfigSchema }),
+    asyncHandler(controller.updateLegalConfig),
   );
 
   return router;

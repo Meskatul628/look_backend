@@ -1,12 +1,16 @@
 import crypto from 'node:crypto';
 import { PrismaClient } from '@prisma/client';
 import { ForbiddenError, NotFoundError } from '@core/errors/app-error';
-import { LiveRoomEntity, LiveSenderSummary } from '../../domain/entities/live.entity';
+import { LiveGuestsState, LiveRoomEntity, LiveSenderSummary } from '../../domain/entities/live.entity';
 import { ILiveRepository, StartPrivateCallRecord } from '../../domain/repositories/live.repository';
 import {
+  approveRoomGuest,
   assertLiveObjectId,
   cancelRoomMultiGuest,
+  listRoomGuests,
   mapLiveRoom,
+  rejectRoomGuest,
+  removeRoomGuest,
   requestRoomMultiGuest,
   startRoomPrivateCall,
   toggleRoomPkBattle,
@@ -58,12 +62,21 @@ export class PrismaLiveRepository implements ILiveRepository {
       select: {
         id: true,
         name: true,
+        role: true,
         avatarUrl: true,
         countryFlag: true,
         callCoinsPerMinute: true,
       },
     });
     if (!host) throw new NotFoundError('Host user not found');
+
+    // Automatically promote regular USER to HOST when starting Live Now or Party.
+    if (host.role === 'USER') {
+      await this.prisma.user.update({
+        where: { id: cleanHostId },
+        data: { role: 'HOST' },
+      });
+    }
 
     await this.prisma.liveRoom.updateMany({
       where: { hostId: cleanHostId, status: 'LIVE' },
@@ -205,6 +218,26 @@ export class PrismaLiveRepository implements ILiveRepository {
 
   async cancelMultiGuest(userId: string, roomId: string): Promise<{ cancelled: boolean }> {
     return cancelRoomMultiGuest(this.prisma, userId, roomId);
+  }
+
+  listGuests(roomId: string): Promise<LiveGuestsState> {
+    return listRoomGuests(this.prisma, roomId);
+  }
+
+  approveMultiGuest(hostId: string, roomId: string, targetUserId: string): Promise<LiveGuestsState> {
+    return approveRoomGuest(this.prisma, hostId, roomId, targetUserId);
+  }
+
+  rejectMultiGuest(hostId: string, roomId: string, targetUserId: string): Promise<LiveGuestsState> {
+    return rejectRoomGuest(this.prisma, hostId, roomId, targetUserId);
+  }
+
+  removeMultiGuest(
+    actorUserId: string,
+    roomId: string,
+    targetUserId: string,
+  ): Promise<LiveGuestsState> {
+    return removeRoomGuest(this.prisma, actorUserId, roomId, targetUserId);
   }
 
   async startPrivateCall(userId: string, roomId: string): Promise<StartPrivateCallRecord> {

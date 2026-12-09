@@ -175,12 +175,17 @@ export function createContainer(overrides: ContainerOverrides = {}): AppContaine
   const liveService = new LiveService(liveRepo, liveTokenProvider, realtimePublisher);
   const walletRepo = new PrismaWalletRepository(db, realtimePublisher);
   const mediaRepo = new PrismaMediaRepository(db, storageProvider);
-  const messageRepo = new PrismaMessageRepository(db, realtimePublisher, presenceTracker);
+  const messageRepo = new PrismaMessageRepository(
+    db,
+    realtimePublisher,
+    presenceTracker,
+    storageProvider,
+  );
   const messageService = new MessageService(messageRepo);
   const rankingRepo = new PrismaRankingRepository(db);
   const invitationRepo = new PrismaInvitationRepository(db);
   const resellerRepo = new PrismaResellerRepository(db, storageProvider);
-  const supportRepo = new PrismaSupportRepository(db);
+  const supportRepo = new PrismaSupportRepository(db, storageProvider);
   const adminRepo = new PrismaAdminRepository(db);
   const adminService = new AdminService(adminRepo, realtimePublisher);
   const loadAccountStatus: AccountStatusLoader =

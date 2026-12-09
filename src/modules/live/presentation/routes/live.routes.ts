@@ -4,7 +4,7 @@ import { validateRequest } from '@core/middleware/validate.middleware';
 import { asyncHandler } from '@core/utils/async-handler';
 import { objectIdParamSchema, paginationQuerySchema } from '@core/validators/common.validator';
 import { LiveController } from '../controllers/live.controller';
-import { createRoomSchema, togglePkSchema } from '../validators/live.validator';
+import { createRoomSchema, guestTargetSchema, togglePkSchema } from '../validators/live.validator';
 
 export function createLiveRoutes(controller: LiveController): Router {
   const router = Router();
@@ -56,6 +56,26 @@ export function createLiveRoutes(controller: LiveController): Router {
     '/rooms/:roomId/multi-guest/request',
     validateRequest({ params: roomParams }),
     asyncHandler(controller.cancelMultiGuest),
+  );
+  router.get(
+    '/rooms/:roomId/guests',
+    validateRequest({ params: roomParams }),
+    asyncHandler(controller.listGuests),
+  );
+  router.post(
+    '/rooms/:roomId/multi-guest/approve',
+    validateRequest({ params: roomParams, body: guestTargetSchema }),
+    asyncHandler(controller.approveMultiGuest),
+  );
+  router.post(
+    '/rooms/:roomId/multi-guest/reject',
+    validateRequest({ params: roomParams, body: guestTargetSchema }),
+    asyncHandler(controller.rejectMultiGuest),
+  );
+  router.post(
+    '/rooms/:roomId/multi-guest/remove',
+    validateRequest({ params: roomParams, body: guestTargetSchema }),
+    asyncHandler(controller.removeMultiGuest),
   );
   router.post(
     '/rooms/:roomId/call/start',

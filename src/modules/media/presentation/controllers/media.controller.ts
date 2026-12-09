@@ -34,6 +34,36 @@ export class MediaController {
     sendSuccess(res, data, 'Post deleted');
   };
 
+  updatePost = async (req: Request, res: Response): Promise<void> => {
+    const files = (req.files as Express.Multer.File[] | undefined) ?? [];
+    const uploadedFiles = files.map((file) => ({
+      buffer: file.buffer,
+      originalName: file.originalname,
+      mimeType: file.mimetype,
+    }));
+
+    let keepMediaUrls: string[] | undefined;
+    if (typeof req.body.keepMediaUrls === 'string') {
+      try {
+        const parsed = JSON.parse(req.body.keepMediaUrls);
+        if (Array.isArray(parsed)) {
+          keepMediaUrls = parsed.map((v) => String(v));
+        }
+      } catch {
+        keepMediaUrls = undefined;
+      }
+    }
+
+    const data = await this.mediaService.updatePost(
+      req.user!.sub,
+      req.params.postId,
+      req.body.content ?? '',
+      keepMediaUrls,
+      uploadedFiles,
+    );
+    sendSuccess(res, data, 'Post updated');
+  };
+
   toggleLike = async (req: Request, res: Response): Promise<void> => {
     const data = await this.mediaService.toggleLike(req.user!.sub, req.params.postId);
     sendSuccess(res, data);

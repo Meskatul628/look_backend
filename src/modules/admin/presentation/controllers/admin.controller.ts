@@ -260,4 +260,14 @@ export class AdminController {
     );
     sendSuccess(res, updated, 'Report status updated');
   };
+
+  getLegalConfig = async (_req: Request, res: Response): Promise<void> => {
+    const config = await this.adminService.getLegalConfig();
+    sendSuccess(res, config);
+  };
+
+  updateLegalConfig = async (req: Request, res: Response): Promise<void> => {
+    const updated = await this.adminService.updateLegalConfig(req.user!.sub, req.body);
+    sendSuccess(res, updated, 'Legal policies updated');
+  };
 }

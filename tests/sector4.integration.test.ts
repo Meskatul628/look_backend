@@ -353,7 +353,7 @@ describe('Sector 4 — Auth Google/Guest, Profile, Follow, Block/Report & Suppor
         subject: 'Help',
         message: 'Need assistance please',
       }),
-    ).toEqual({ ticketId: 'tkt_1', status: 'OPEN' });
+    ).toEqual({ ticketId: 'tkt_1', status: 'OPEN', imageUrls: [] });
     expect(sendSupportEmail).toHaveBeenCalledWith({
       to: 'Lookstreamlive@gmail.com',
       fromEmail: 'user@example.com',
@@ -362,6 +362,37 @@ describe('Sector 4 — Auth Google/Guest, Profile, Follow, Block/Report & Suppor
       subject: 'Help',
       message: 'Need assistance please',
     });
+
+    const saveFile = vi.fn().mockResolvedValue({
+      url: '/uploads/support/a.jpg',
+      key: 'support/a.jpg',
+      mimeType: 'image/jpeg',
+      size: 3,
+    });
+    const supportRepoWithStorage = new PrismaSupportRepository(mockPrisma, {
+      saveFile,
+      deleteFile: vi.fn(),
+    });
+    const sendWithImages = vi.fn().mockResolvedValue(undefined);
+    const imageBuffer = Buffer.from('img');
+    const withImages = await new SupportService(
+      supportRepoWithStorage,
+      { sendSupportEmail: sendWithImages },
+      'Lookstreamlive@gmail.com',
+    ).createTicket({
+      userId,
+      email: 'user@example.com',
+      subject: 'Help',
+      message: 'Screenshot attached',
+      images: [{ buffer: imageBuffer, originalName: 'a.jpg', mimeType: 'image/jpeg' }],
+    });
+    expect(withImages.imageUrls).toEqual(['/uploads/support/a.jpg']);
+    expect(saveFile).toHaveBeenCalledWith(expect.objectContaining({ folder: 'support' }));
+    expect(sendWithImages).toHaveBeenCalledWith(
+      expect.objectContaining({
+        attachments: [{ filename: 'a.jpg', content: imageBuffer, contentType: 'image/jpeg' }],
+      }),
+    );
   });
 
   it('validates Sector 4 HTTP routes via Supertest and createApp(container)', async () => {
@@ -386,5 +417,17 @@ describe('Sector 4 — Auth Google/Guest, Profile, Follow, Block/Report & Suppor
       .send({ email: 'u@example.com', subject: 'Billing', message: 'Issue details here' });
     expect(okTicket.status).toBe(201);
     expect(okTicket.body.data.ticketId).toBe('t1');
+
+    const multipartTicket = await request(app)
+      .post('/api/v1/support/tickets')
+      .set('Authorization', `Bearer ${token}`)
+      .field('email', 'u@example.com')
+      .field('subject', 'hi')
+      .field('message', 'with image')
+      .attach('images', Buffer.from([0xff, 0xd8, 0xff, 0xe0]), {
+        filename: 'shot.jpg',
+        contentType: 'image/jpeg',
+      });
+    expect(multipartTicket.status).toBe(201);
   });
 });

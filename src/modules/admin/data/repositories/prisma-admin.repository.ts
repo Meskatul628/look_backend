@@ -11,6 +11,12 @@ import {
 import { DEFAULT_TOPUP_PACKAGES } from '@core/constants/economy-catalog';
 import { BadRequestError, ConflictError, NotFoundError } from '@core/errors/app-error';
 import {
+  DEFAULT_PRIVACY_CONTENT,
+  DEFAULT_TERMS_CONTENT,
+  LegalConfigEntity,
+  UpdateLegalConfigInput,
+} from '@modules/support/domain/legal-defaults';
+import {
   DEFAULT_WITHDRAW_PRESETS,
   getWithdrawConfig as loadWithdrawConfig,
 } from '@modules/wallet/data/repositories/prisma-wallet-economy.helper';
@@ -1178,5 +1184,49 @@ export class PrismaAdminRepository implements IAdminRepository {
 
   updateReportStatus(reportId: string, status: AdminReportStatus): Promise<AdminReportEntity> {
     return updateAdminReportStatus(this.prisma, reportId, status);
+  }
+
+  async getLegalConfig(): Promise<LegalConfigEntity> {
+    const record = await this.prisma.appLegalConfig.findUnique({
+      where: { key: 'GLOBAL' },
+    });
+    if (!record) {
+      return {
+        termsContent: DEFAULT_TERMS_CONTENT,
+        privacyContent: DEFAULT_PRIVACY_CONTENT,
+        updatedAt: new Date().toISOString(),
+      };
+    }
+    return {
+      termsContent: record.termsContent,
+      privacyContent: record.privacyContent,
+      updatedAt: record.updatedAt.toISOString(),
+    };
+  }
+
+  async updateLegalConfig(
+    actorUserId: string,
+    input: UpdateLegalConfigInput,
+  ): Promise<LegalConfigEntity> {
+    this.assertObjectId(actorUserId, 'actorUserId');
+    const updated = await this.prisma.appLegalConfig.upsert({
+      where: { key: 'GLOBAL' },
+      create: {
+        key: 'GLOBAL',
+        termsContent: input.termsContent.trim(),
+        privacyContent: input.privacyContent.trim(),
+        updatedBy: actorUserId,
+      },
+      update: {
+        termsContent: input.termsContent.trim(),
+        privacyContent: input.privacyContent.trim(),
+        updatedBy: actorUserId,
+      },
+    });
+    return {
+      termsContent: updated.termsContent,
+      privacyContent: updated.privacyContent,
+      updatedAt: updated.updatedAt.toISOString(),
+    };
   }
 }

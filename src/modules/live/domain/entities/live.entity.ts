@@ -3,6 +3,7 @@ import { LiveRole, LiveTokenResult } from '@core/interfaces/live-token-provider'
 export interface LiveRoomEntity {
   id: string;
   hostId: string;
+  hostAgoraUid?: number;
   hostName?: string;
   hostAvatar?: string | null;
   channelName: string;
@@ -24,6 +25,23 @@ export interface LiveRoomEntity {
     status: string;
     endsAt: string;
   } | null;
+}
+
+export interface LiveGuestEntity {
+  requestId: string;
+  roomId: string;
+  userId: string;
+  agoraUid: number;
+  name: string;
+  avatarUrl: string | null;
+  level: number;
+  status: string;
+  seatIndex: number | null;
+}
+
+export interface LiveGuestsState {
+  requests: LiveGuestEntity[];
+  activeGuests: LiveGuestEntity[];
 }
 
 export interface LiveJoinResult {

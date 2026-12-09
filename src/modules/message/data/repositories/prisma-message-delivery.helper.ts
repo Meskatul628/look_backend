@@ -30,7 +30,7 @@ export class PrismaMessageDeliveryHelper {
     const trimmedText = text.trim();
     if (!trimmedText) throw new BadRequestError('Message text cannot be empty');
 
-    const [sender, peer, block] = await Promise.all([
+    const [sender, peer, userBlock, messageBlock] = await Promise.all([
       this.prisma.user.findUnique({ where: { id: userId }, select: { id: true, name: true } }),
       this.prisma.user.findUnique({
         where: { id: peerId },
@@ -44,10 +44,20 @@ export class PrismaMessageDeliveryHelper {
           ],
         },
       }),
+      this.prisma.messageBlock?.findFirst({
+        where: {
+          OR: [
+            { blockerId: userId, blockedUserId: peerId },
+            { blockerId: peerId, blockedUserId: userId },
+          ],
+        },
+      }) ?? Promise.resolve(null),
     ]);
 
     if (!sender || !peer) throw new NotFoundError('Recipient user not found');
-    if (block) throw new ForbiddenError('Messaging is unavailable for this user');
+    if (userBlock || messageBlock) {
+      throw new ForbiddenError('Messaging is unavailable for this user');
+    }
 
     const replyToMessageId =
       options?.replyToMessageId && OBJECT_ID_REGEX.test(options.replyToMessageId.trim())
@@ -105,6 +115,8 @@ export class PrismaMessageDeliveryHelper {
           type: options?.type ?? 'TEXT',
           text: trimmedText,
           giftPayload,
+          mediaUrl: options?.mediaUrl ?? null,
+          mediaDurationMs: options?.mediaDurationMs ?? null,
           replyToMessageId: resolvedReplyId,
           replyTo: resolvedReplyTo,
           isRead: false,

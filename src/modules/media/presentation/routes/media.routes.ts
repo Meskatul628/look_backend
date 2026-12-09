@@ -9,7 +9,7 @@ import {
   paginationQuerySchema,
 } from '@core/validators/common.validator';
 import { MediaController } from '../controllers/media.controller';
-import { createCommentSchema, createPostSchema } from '../validators/media.validator';
+import { createCommentSchema, createPostSchema, updatePostSchema } from '../validators/media.validator';
 
 export function createMediaRoutes(controller: MediaController): Router {
   const router = Router();
@@ -33,6 +33,13 @@ export function createMediaRoutes(controller: MediaController): Router {
     '/posts/:postId',
     validateRequest({ params: postParams }),
     asyncHandler(controller.deletePost),
+  );
+  router.patch(
+    '/posts/:postId',
+    uploadMedia.array('files', 9),
+    enforceTotalUploadSize(),
+    validateRequest({ params: postParams, body: updatePostSchema }),
+    asyncHandler(controller.updatePost),
   );
   router.post(
     '/posts/:postId/like',

@@ -1,4 +1,4 @@
-import { LiveRoomEntity, LiveSenderSummary } from '../entities/live.entity';
+import { LiveGuestsState, LiveRoomEntity, LiveSenderSummary } from '../entities/live.entity';
 
 export interface StartPrivateCallRecord {
   room: LiveRoomEntity;
@@ -24,6 +24,22 @@ export interface ILiveRepository {
   ): Promise<{ isPkActive: boolean; pkBattle: LiveRoomEntity['pkBattle'] }>;
   requestMultiGuest(userId: string, roomId: string): Promise<{ requestId: string; status: string }>;
   cancelMultiGuest(userId: string, roomId: string): Promise<{ cancelled: boolean }>;
+  listGuests?(roomId: string): Promise<LiveGuestsState>;
+  approveMultiGuest?(
+    hostId: string,
+    roomId: string,
+    targetUserId: string,
+  ): Promise<LiveGuestsState>;
+  rejectMultiGuest?(
+    hostId: string,
+    roomId: string,
+    targetUserId: string,
+  ): Promise<LiveGuestsState>;
+  removeMultiGuest?(
+    actorUserId: string,
+    roomId: string,
+    targetUserId: string,
+  ): Promise<LiveGuestsState>;
   startPrivateCall(userId: string, roomId: string): Promise<StartPrivateCallRecord>;
   incrementHearts(roomId: string, count?: number): Promise<{ totalHearts: number }>;
   getSenderSummary(userId: string): Promise<LiveSenderSummary>;

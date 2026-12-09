@@ -1,6 +1,10 @@
 import { IRealtimePublisher } from '@core/interfaces/realtime-publisher';
 import { SocketEvents } from '@core/socket/socket-events';
 import {
+  LegalConfigEntity,
+  UpdateLegalConfigInput,
+} from '@modules/support/domain/legal-defaults';
+import {
   AdminOfferEntity,
   CreateAdminOfferInput,
   ListAdminOffersFilter,
@@ -296,5 +300,16 @@ export class AdminService {
 
   updateReportStatus(reportId: string, status: AdminReportStatus): Promise<AdminReportEntity> {
     return this.repo.updateReportStatus(reportId, status);
+  }
+
+  getLegalConfig(): Promise<LegalConfigEntity> {
+    return this.repo.getLegalConfig();
+  }
+
+  updateLegalConfig(
+    actorUserId: string,
+    input: UpdateLegalConfigInput,
+  ): Promise<LegalConfigEntity> {
+    return this.repo.updateLegalConfig(actorUserId, input);
   }
 }

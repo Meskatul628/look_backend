@@ -20,6 +20,7 @@ export class ConsoleOtpProvider implements IOtpSender, ISupportEmailSender {
         to: params.to,
         fromEmail: params.fromEmail,
         subject: params.subject,
+        attachmentCount: params.attachments?.length ?? 0,
       },
       'Support email dispatched via ConsoleOtpProvider',
     );

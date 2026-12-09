@@ -9,6 +9,25 @@ const ALLOWED_IMAGE_MIME = new Set(['image/jpeg', 'image/png', 'image/webp', 'im
 
 const ALLOWED_MEDIA_MIME = new Set([...ALLOWED_IMAGE_MIME, 'video/mp4', 'video/quicktime']);
 
+const ALLOWED_CHAT_AUDIO_MIME = new Set([
+  'audio/mpeg',
+  'audio/mp4',
+  'audio/m4a',
+  'audio/x-m4a',
+  'audio/aac',
+  'audio/wav',
+  'audio/webm',
+  'audio/ogg',
+  'audio/3gpp',
+]);
+
+const ALLOWED_CHAT_MEDIA_MIME = new Set([
+  ...ALLOWED_MEDIA_MIME,
+  'video/webm',
+  'video/3gpp',
+  ...ALLOWED_CHAT_AUDIO_MIME,
+]);
+
 export const uploadImage = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: MAX_UPLOAD_BYTES },
@@ -27,6 +46,18 @@ export const uploadMedia = multer({
   fileFilter: (_req, file, cb) => {
     if (!ALLOWED_MEDIA_MIME.has(file.mimetype)) {
       cb(new BadRequestError(`Unsupported media type: ${file.mimetype}`));
+      return;
+    }
+    cb(null, true);
+  },
+});
+
+export const uploadChatMedia = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: MAX_UPLOAD_BYTES },
+  fileFilter: (_req, file, cb) => {
+    if (!ALLOWED_CHAT_MEDIA_MIME.has(file.mimetype)) {
+      cb(new BadRequestError(`Unsupported chat media type: ${file.mimetype}`));
       return;
     }
     cb(null, true);

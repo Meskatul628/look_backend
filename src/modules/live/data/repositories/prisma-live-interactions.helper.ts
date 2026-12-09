@@ -4,8 +4,14 @@ import { EconomyConstants } from '@core/constants/economy';
 import { ErrorCodes } from '@core/constants/error-codes';
 import { BadRequestError, ForbiddenError, NotFoundError } from '@core/errors/app-error';
 import { OBJECT_ID_REGEX } from '@core/validators/common.validator';
-import { LiveRoomEntity } from '../../domain/entities/live.entity';
+import { LiveGuestsState, LiveRoomEntity } from '../../domain/entities/live.entity';
 import { StartPrivateCallRecord } from '../../domain/repositories/live.repository';
+
+export function agoraUidFromUserId(userId: string): number {
+  const hex = userId.replace(/[^a-fA-F0-9]/g, '').slice(-7);
+  const parsed = Number.parseInt(hex || '1', 16);
+  return (parsed % 2000000000) + 1;
+}
 
 export function assertLiveObjectId(id: string, label: string): string {
   const trimmed = id.trim();
@@ -27,6 +33,7 @@ export function mapLiveRoom(
   return {
     id: room.id,
     hostId: room.hostId,
+    hostAgoraUid: agoraUidFromUserId(room.hostId),
     hostName: options?.hostName,
     hostAvatar: options?.hostAvatar ?? null,
     channelName: room.channelName,
@@ -161,6 +168,139 @@ export async function cancelRoomMultiGuest(prisma: PrismaClient, userId: string,
   });
 
   return { cancelled: true };
+}
+
+export async function listRoomGuests(
+  prisma: PrismaClient,
+  roomId: string,
+): Promise<LiveGuestsState> {
+  const cleanRoomId = assertLiveObjectId(roomId, 'roomId');
+  const rows = await prisma.multiGuestRequest.findMany({
+    where: { roomId: cleanRoomId, status: { in: ['PENDING', 'APPROVED'] } },
+    orderBy: [{ seatIndex: 'asc' }, { createdAt: 'asc' }],
+  });
+
+  const userIds = [...new Set(rows.map((r) => r.userId))];
+  const users =
+    userIds.length > 0
+      ? await prisma.user.findMany({
+          where: { id: { in: userIds } },
+          select: { id: true, name: true, avatarUrl: true, level: true },
+        })
+      : [];
+  const userMap = new Map(users.map((u) => [u.id, u]));
+
+  const mapped = rows.map((r) => {
+    const u = userMap.get(r.userId);
+    return {
+      requestId: r.id,
+      roomId: r.roomId,
+      userId: r.userId,
+      agoraUid: agoraUidFromUserId(r.userId),
+      name: u?.name ?? 'User',
+      avatarUrl: u?.avatarUrl ?? null,
+      level: u?.level ?? 0,
+      status: r.status,
+      seatIndex: r.seatIndex,
+    };
+  });
+
+  return {
+    requests: mapped.filter((m) => m.status === 'PENDING'),
+    activeGuests: mapped.filter((m) => m.status === 'APPROVED').slice(0, 4),
+  };
+}
+
+export async function approveRoomGuest(
+  prisma: PrismaClient,
+  hostId: string,
+  roomId: string,
+  targetUserId: string,
+): Promise<LiveGuestsState> {
+  const cleanHostId = assertLiveObjectId(hostId, 'hostId');
+  const cleanRoomId = assertLiveObjectId(roomId, 'roomId');
+  const cleanTargetId = assertLiveObjectId(targetUserId, 'userId');
+
+  const room = await prisma.liveRoom.findUnique({ where: { id: cleanRoomId } });
+  if (!room) throw new NotFoundError('Live room not found');
+  if (room.hostId !== cleanHostId) {
+    throw new ForbiddenError('Only the host can accept call requests');
+  }
+  if (room.status !== 'LIVE') throw new BadRequestError('Live room has ended');
+
+  const approved = await prisma.multiGuestRequest.findMany({
+    where: { roomId: cleanRoomId, status: 'APPROVED' },
+    select: { userId: true, seatIndex: true },
+  });
+
+  const alreadyApproved = approved.some((g) => g.userId === cleanTargetId);
+  if (!alreadyApproved && approved.length >= 4) {
+    throw new BadRequestError('Maximum 4 callers can be added in Live Now');
+  }
+
+  if (!alreadyApproved) {
+    const usedSeats = new Set(approved.map((g) => g.seatIndex).filter((s): s is number => s !== null));
+    const freeSeat = [0, 1, 2, 3].find((s) => !usedSeats.has(s)) ?? approved.length;
+
+    await prisma.multiGuestRequest.upsert({
+      where: { roomId_userId: { roomId: cleanRoomId, userId: cleanTargetId } },
+      update: { status: 'APPROVED', seatIndex: freeSeat },
+      create: {
+        roomId: cleanRoomId,
+        userId: cleanTargetId,
+        status: 'APPROVED',
+        seatIndex: freeSeat,
+      },
+    });
+  }
+
+  return listRoomGuests(prisma, cleanRoomId);
+}
+
+export async function rejectRoomGuest(
+  prisma: PrismaClient,
+  hostId: string,
+  roomId: string,
+  targetUserId: string,
+): Promise<LiveGuestsState> {
+  const cleanHostId = assertLiveObjectId(hostId, 'hostId');
+  const cleanRoomId = assertLiveObjectId(roomId, 'roomId');
+  const cleanTargetId = assertLiveObjectId(targetUserId, 'userId');
+
+  const room = await prisma.liveRoom.findUnique({ where: { id: cleanRoomId } });
+  if (!room) throw new NotFoundError('Live room not found');
+  if (room.hostId !== cleanHostId) {
+    throw new ForbiddenError('Only the host can reject call requests');
+  }
+
+  await prisma.multiGuestRequest.deleteMany({
+    where: { roomId: cleanRoomId, userId: cleanTargetId, status: 'PENDING' },
+  });
+
+  return listRoomGuests(prisma, cleanRoomId);
+}
+
+export async function removeRoomGuest(
+  prisma: PrismaClient,
+  actorUserId: string,
+  roomId: string,
+  targetUserId: string,
+): Promise<LiveGuestsState> {
+  const cleanActorId = assertLiveObjectId(actorUserId, 'actorUserId');
+  const cleanRoomId = assertLiveObjectId(roomId, 'roomId');
+  const cleanTargetId = assertLiveObjectId(targetUserId, 'userId');
+
+  const room = await prisma.liveRoom.findUnique({ where: { id: cleanRoomId } });
+  if (!room) throw new NotFoundError('Live room not found');
+  if (room.hostId !== cleanActorId && cleanActorId !== cleanTargetId) {
+    throw new ForbiddenError('Not authorized to remove this guest');
+  }
+
+  await prisma.multiGuestRequest.deleteMany({
+    where: { roomId: cleanRoomId, userId: cleanTargetId },
+  });
+
+  return listRoomGuests(prisma, cleanRoomId);
 }
 
 export async function startRoomPrivateCall(

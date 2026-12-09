@@ -14,8 +14,19 @@ model SupportTicket {
   email     String
   subject   String
   message   String
+  imageUrls String[] @default([])
   status    String   @default("OPEN")
   createdAt DateTime @default(now())
 
   @@index([userId])
+}
+
+model AppLegalConfig {
+  id             String   @id @default(auto()) @map("_id") @db.ObjectId
+  key            String   @unique @default("GLOBAL")
+  termsContent   String
+  privacyContent String
+  updatedBy      String?  @db.ObjectId
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
 }

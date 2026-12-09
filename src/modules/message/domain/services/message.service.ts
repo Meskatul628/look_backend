@@ -1,4 +1,8 @@
-import { SendMessageOptions } from '../entities/message.entity';
+import {
+  SendMediaMessageInput,
+  SendMessageOptions,
+  UploadedChatMediaFile,
+} from '../entities/message.entity';
 import { IMessageRepository } from '../repositories/message.repository';
 
 export class MessageService {
@@ -18,6 +22,18 @@ export class MessageService {
 
   sendMessage(userId: string, peerId: string, text: string, options?: SendMessageOptions) {
     return this.messageRepo.sendMessage(userId, peerId, text, options);
+  }
+
+  sendMediaMessage(
+    userId: string,
+    peerId: string,
+    file: UploadedChatMediaFile,
+    input?: SendMediaMessageInput,
+  ) {
+    if (!this.messageRepo.sendMediaMessage) {
+      throw new Error('Chat media messages not supported');
+    }
+    return this.messageRepo.sendMediaMessage(userId, peerId, file, input);
   }
 
   markConversationRead(userId: string, conversationId: string) {
@@ -46,5 +62,19 @@ export class MessageService {
 
   claimOffer(userId: string, offerId: string) {
     return this.messageRepo.claimOffer(userId, offerId);
+  }
+
+  blockPeerMessages(userId: string, peerId: string) {
+    if (!this.messageRepo.blockPeerMessages) {
+      throw new Error('Message blocking not supported');
+    }
+    return this.messageRepo.blockPeerMessages(userId, peerId);
+  }
+
+  unblockPeerMessages(userId: string, peerId: string) {
+    if (!this.messageRepo.unblockPeerMessages) {
+      throw new Error('Message unblocking not supported');
+    }
+    return this.messageRepo.unblockPeerMessages(userId, peerId);
   }
 }

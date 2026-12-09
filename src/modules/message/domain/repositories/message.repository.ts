@@ -5,7 +5,9 @@ import {
   MarkConversationReadResult,
   MessagePeerEntity,
   OfferEntity,
+  SendMediaMessageInput,
   SendMessageOptions,
+  UploadedChatMediaFile,
 } from '../entities/message.entity';
 
 export interface IMessageRepository {
@@ -23,9 +25,17 @@ export interface IMessageRepository {
     text: string,
     options?: SendMessageOptions,
   ): Promise<ChatMessageEntity>;
+  sendMediaMessage?(
+    userId: string,
+    peerId: string,
+    file: UploadedChatMediaFile,
+    input?: SendMediaMessageInput,
+  ): Promise<ChatMessageEntity>;
   markConversationRead(userId: string, conversationId: string): Promise<MarkConversationReadResult>;
   markPeerMessagesRead(userId: string, peerId: string): Promise<MarkConversationReadResult>;
   markPendingMessagesDelivered(recipientId: string): Promise<number>;
+  blockPeerMessages?(userId: string, peerId: string): Promise<{ blocked: boolean }>;
+  unblockPeerMessages?(userId: string, peerId: string): Promise<{ unblocked: boolean }>;
   listOffers(
     userId: string,
     filter?: 'all' | 'new',

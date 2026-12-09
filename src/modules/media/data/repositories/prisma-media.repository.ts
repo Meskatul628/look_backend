@@ -272,6 +272,95 @@ export class PrismaMediaRepository implements IMediaRepository {
     return { deleted: true, postId };
   }
 
+  async updatePost(
+    userId: string,
+    postId: string,
+    content: string,
+    keepMediaUrls?: string[],
+    uploadedFiles?: UploadedMediaFile[],
+  ): Promise<MediaPostEntity> {
+    this.assertObjectId(userId, 'userId');
+    this.assertObjectId(postId, 'postId');
+
+    const post = await this.prisma.mediaPost.findUnique({ where: { id: postId } });
+    if (!post) throw new NotFoundError('Post not found');
+    if (post.authorId !== userId) {
+      throw new ForbiddenError('You can only edit your own posts');
+    }
+
+    const trimmedContent = content.trim();
+    const existingMedia = this.parseMediaItems(post.mediaItems);
+    const keepSet = keepMediaUrls ? new Set(keepMediaUrls) : null;
+    const keptMedia = keepSet
+      ? existingMedia.filter((item) => keepSet.has(item.url))
+      : existingMedia;
+    const removedMedia = keepSet
+      ? existingMedia.filter((item) => !keepSet.has(item.url))
+      : [];
+
+    const newlyStored: MediaAttachmentItem[] = [];
+    if (uploadedFiles && uploadedFiles.length > 0) {
+      const saved = await Promise.all(
+        uploadedFiles.map(async (file) => {
+          const stored = await this.storage.saveFile({
+            buffer: file.buffer,
+            originalName: file.originalName,
+            mimeType: file.mimeType,
+            folder: 'posts',
+          });
+          return {
+            url: stored.url,
+            isVideo: file.mimeType.startsWith('video/'),
+            ...(stored.thumbnail ? { thumbnail: stored.thumbnail } : {}),
+          };
+        }),
+      );
+      newlyStored.push(...saved);
+    }
+
+    const finalMedia = [...keptMedia, ...newlyStored];
+    if (!trimmedContent && finalMedia.length === 0) {
+      throw new BadRequestError('Post must have text or media');
+    }
+
+    const [updated, author, liked] = await Promise.all([
+      this.prisma.mediaPost.update({
+        where: { id: postId },
+        data: {
+          content: trimmedContent,
+          mediaItems: finalMedia as unknown as Prisma.InputJsonValue,
+        },
+      }),
+      this.prisma.user.findUnique({
+        where: { id: userId },
+        select: { id: true, name: true, avatarUrl: true },
+      }),
+      this.prisma.mediaPostLike.findUnique({
+        where: { postId_userId: { postId, userId } },
+      }),
+    ]);
+
+    if (removedMedia.length > 0) {
+      const urls = removedMedia.flatMap((m) => (m.thumbnail ? [m.url, m.thumbnail] : [m.url]));
+      await Promise.allSettled(urls.map((u) => this.storage.deleteFile(u)));
+    }
+
+    return {
+      id: updated.id,
+      authorId: updated.authorId,
+      authorName: author?.name ?? 'User',
+      authorAvatar: author?.avatarUrl ?? null,
+      content: updated.content,
+      mediaItems: finalMedia,
+      likesCount: updated.likesCount,
+      commentsCount: updated.commentsCount,
+      comments: [],
+      isLiked: Boolean(liked),
+      isFollowing: false,
+      createdAt: updated.createdAt.toISOString(),
+    };
+  }
+
   async toggleLike(
     userId: string,
     postId: string,

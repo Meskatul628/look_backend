@@ -1,6 +1,7 @@
 import { ILiveTokenProvider, LiveRole } from '@core/interfaces/live-token-provider';
 import { IRealtimePublisher } from '@core/interfaces/realtime-publisher';
 import { SocketEvents } from '@core/socket/socket-events';
+import { agoraUidFromUserId } from '../../data/repositories/prisma-live-interactions.helper';
 import { ILiveRepository } from '../repositories/live.repository';
 
 export class LiveService {
@@ -16,26 +17,31 @@ export class LiveService {
 
   async createRoom(hostId: string, mode: 'live' | 'party', title?: string) {
     const room = await this.liveRepo.createRoom(hostId, mode, title);
+    const agoraUid = agoraUidFromUserId(hostId);
     const token = await this.liveTokenProvider.generateRtcToken({
       channelName: room.channelName,
-      uid: 0,
+      uid: agoraUid,
       role: 'publisher',
     });
-    return { room, token };
+    return { room, token, agoraUid };
   }
 
   async joinRoom(userId: string, roomId: string) {
     const room = await this.liveRepo.joinRoom(userId, roomId);
+    const agoraUid = agoraUidFromUserId(userId);
     const token = await this.liveTokenProvider.generateRtcToken({
       channelName: room.channelName,
-      uid: 0,
+      uid: agoraUid,
       role: 'subscriber',
     });
+    const guests = this.liveRepo.listGuests
+      ? await this.liveRepo.listGuests(room.id)
+      : { requests: [], activeGuests: [] };
     this.realtimePublisher?.emitToRoom?.(`live:${room.id}`, SocketEvents.LIVE_VIEWER_COUNT, {
       roomId: room.id,
       viewerCount: room.viewerCount,
     });
-    return { room, token };
+    return { room, token, agoraUid, ...guests };
   }
 
   async leaveRoom(userId: string, roomId: string) {
@@ -57,13 +63,15 @@ export class LiveService {
     return res;
   }
 
-  async getToken(roomId: string, role: LiveRole) {
+  async getToken(roomId: string, role: LiveRole, userId?: string) {
     const room = await this.liveRepo.getRoomById(roomId);
-    return this.liveTokenProvider.generateRtcToken({
+    const agoraUid = userId ? agoraUidFromUserId(userId) : 0;
+    const token = await this.liveTokenProvider.generateRtcToken({
       channelName: room.channelName,
-      uid: 0,
+      uid: agoraUid,
       role,
     });
+    return { ...token, agoraUid };
   }
 
   async togglePk(hostId: string, roomId: string, opponentHostId?: string) {
@@ -78,25 +86,85 @@ export class LiveService {
 
   async requestMultiGuest(userId: string, roomId: string) {
     const res = await this.liveRepo.requestMultiGuest(userId, roomId);
+    const guests = this.liveRepo.listGuests
+      ? await this.liveRepo.listGuests(roomId)
+      : { requests: [], activeGuests: [] };
     this.realtimePublisher?.emitToRoom?.(`live:${roomId}`, SocketEvents.LIVE_MULTI_GUEST_UPDATE, {
       roomId,
       userId,
       requestId: res.requestId,
       status: res.status,
       action: 'requested',
+      ...guests,
     });
-    return res;
+    return { ...res, ...guests };
   }
 
   async cancelMultiGuest(userId: string, roomId: string) {
     const res = await this.liveRepo.cancelMultiGuest(userId, roomId);
+    const guests = this.liveRepo.listGuests
+      ? await this.liveRepo.listGuests(roomId)
+      : { requests: [], activeGuests: [] };
     this.realtimePublisher?.emitToRoom?.(`live:${roomId}`, SocketEvents.LIVE_MULTI_GUEST_UPDATE, {
       roomId,
       userId,
       status: 'CANCELLED',
       action: 'cancelled',
+      ...guests,
     });
-    return res;
+    return { ...res, ...guests };
+  }
+
+  listGuests(roomId: string) {
+    if (!this.liveRepo.listGuests) {
+      return Promise.resolve({ requests: [], activeGuests: [] });
+    }
+    return this.liveRepo.listGuests(roomId);
+  }
+
+  async approveMultiGuest(hostId: string, roomId: string, targetUserId: string) {
+    if (!this.liveRepo.approveMultiGuest) {
+      throw new Error('Guest approval not supported');
+    }
+    const guests = await this.liveRepo.approveMultiGuest(hostId, roomId, targetUserId);
+    this.realtimePublisher?.emitToRoom?.(`live:${roomId}`, SocketEvents.LIVE_MULTI_GUEST_UPDATE, {
+      roomId,
+      userId: targetUserId,
+      status: 'APPROVED',
+      action: 'approved',
+      ...guests,
+    });
+    return guests;
+  }
+
+  async rejectMultiGuest(hostId: string, roomId: string, targetUserId: string) {
+    if (!this.liveRepo.rejectMultiGuest) {
+      throw new Error('Guest rejection not supported');
+    }
+    const guests = await this.liveRepo.rejectMultiGuest(hostId, roomId, targetUserId);
+    this.realtimePublisher?.emitToRoom?.(`live:${roomId}`, SocketEvents.LIVE_MULTI_GUEST_UPDATE, {
+      roomId,
+      userId: targetUserId,
+      status: 'REJECTED',
+      action: 'rejected',
+      ...guests,
+    });
+    return guests;
+  }
+
+  async removeMultiGuest(actorUserId: string, roomId: string, targetUserId: string) {
+    if (!this.liveRepo.removeMultiGuest) {
+      throw new Error('Guest removal not supported');
+    }
+    const guests = await this.liveRepo.removeMultiGuest(actorUserId, roomId, targetUserId);
+    this.realtimePublisher?.emitToRoom?.(`live:${roomId}`, SocketEvents.LIVE_MULTI_GUEST_UPDATE, {
+      roomId,
+      userId: targetUserId,
+      status: 'REMOVED',
+      action: 'removed',
+      ...guests,
+    });
+    return guests;
   }
 
   async startPrivateCall(userId: string, roomId: string) {

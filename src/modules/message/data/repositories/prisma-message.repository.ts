@@ -1,7 +1,8 @@
 import { Prisma, PrismaClient } from '@prisma/client';
-import { ForbiddenError, NotFoundError } from '@core/errors/app-error';
+import { BadRequestError, ForbiddenError, NotFoundError } from '@core/errors/app-error';
 import { IPresenceTracker } from '@core/interfaces/presence-tracker';
 import { IRealtimePublisher } from '@core/interfaces/realtime-publisher';
+import { IStorageProvider } from '@core/interfaces/storage-provider';
 import { isBlockedBetween } from '@core/utils/user-block';
 import {
   ChatMessageEntity,
@@ -10,7 +11,9 @@ import {
   MarkConversationReadResult,
   MessagePeerEntity,
   OfferEntity,
+  SendMediaMessageInput,
   SendMessageOptions,
+  UploadedChatMediaFile,
 } from '../../domain/entities/message.entity';
 import { IMessageRepository } from '../../domain/repositories/message.repository';
 import {
@@ -30,6 +33,7 @@ export class PrismaMessageRepository implements IMessageRepository {
     protected readonly prisma: PrismaClient,
     protected readonly realtime: IRealtimePublisher,
     protected readonly presence: IPresenceTracker,
+    protected readonly storage?: IStorageProvider,
   ) {
     this.offers = new PrismaOfferHelper(prisma);
     this.delivery = new PrismaMessageDeliveryHelper(prisma, realtime, presence);
@@ -185,15 +189,32 @@ export class PrismaMessageRepository implements IMessageRepository {
       throw new ForbiddenError('Messaging is unavailable for this user');
     }
 
-    const conversation = await this.prisma.conversation.findFirst({
-      where: { AND: [{ participantIds: { has: userId } }, { participantIds: { has: peerId } }] },
-    });
+    const [conversation, msgBlocks] = await Promise.all([
+      this.prisma.conversation.findFirst({
+        where: { AND: [{ participantIds: { has: userId } }, { participantIds: { has: peerId } }] },
+      }),
+      this.prisma.messageBlock?.findMany({
+        where: {
+          OR: [
+            { blockerId: userId, blockedUserId: peerId },
+            { blockerId: peerId, blockedUserId: userId },
+          ],
+        },
+        select: { blockerId: true },
+      }) ?? Promise.resolve([]),
+    ]);
+
+    const isMessageBlockedByMe = msgBlocks.some((b) => b.blockerId === userId);
+    const isMessageBlockedByPeer = msgBlocks.some((b) => b.blockerId === peerId);
+
     if (!conversation) {
       return {
         conversationId: '',
         peer: toPeerEntity(peer, this.presence.isUserOnline(peer.id)),
         messages: [],
         hasMore: false,
+        isMessageBlockedByMe,
+        isMessageBlockedByPeer,
       };
     }
 
@@ -215,6 +236,8 @@ export class PrismaMessageRepository implements IMessageRepository {
       peer: toPeerEntity(peer, this.presence.isUserOnline(peer.id)),
       messages: sliced.map((m) => toChatMessageEntity(m, m.senderId === userId ? peerId : userId)),
       hasMore,
+      isMessageBlockedByMe,
+      isMessageBlockedByPeer,
     };
   }
 
@@ -225,6 +248,41 @@ export class PrismaMessageRepository implements IMessageRepository {
     options?: SendMessageOptions,
   ): Promise<ChatMessageEntity> {
     return this.delivery.sendMessage(userId, peerId, text, options);
+  }
+
+  async sendMediaMessage(
+    userId: string,
+    peerId: string,
+    file: UploadedChatMediaFile,
+    input?: SendMediaMessageInput,
+  ): Promise<ChatMessageEntity> {
+    if (!this.storage) {
+      throw new Error('Storage provider is not configured for chat media');
+    }
+    const mime = file.mimeType.toLowerCase();
+    const type: 'IMAGE' | 'VIDEO' | 'AUDIO' = mime.startsWith('video/')
+      ? 'VIDEO'
+      : mime.startsWith('audio/')
+        ? 'AUDIO'
+        : 'IMAGE';
+    const defaultLabel =
+      type === 'VIDEO' ? '🎬 Video' : type === 'AUDIO' ? '🎤 Voice message' : '📷 Photo';
+    const text = input?.text?.trim() || defaultLabel;
+
+    const stored = await this.storage.saveFile({
+      buffer: file.buffer,
+      originalName: file.originalName,
+      mimeType: file.mimeType,
+      folder: 'chat',
+    });
+
+    return this.delivery.sendMessage(userId, peerId, text, {
+      type,
+      mediaUrl: stored.url,
+      ...(typeof input?.durationMs === 'number' ? { mediaDurationMs: input.durationMs } : {}),
+      ...(input?.clientMessageId ? { clientMessageId: input.clientMessageId } : {}),
+      ...(input?.replyToMessageId ? { replyToMessageId: input.replyToMessageId } : {}),
+    });
   }
 
   markConversationRead(
@@ -262,5 +320,31 @@ export class PrismaMessageRepository implements IMessageRepository {
     offerId: string,
   ): Promise<{ offer: OfferEntity; newOfferCount: number }> {
     return this.offers.claimOffer(userId, offerId);
+  }
+
+  async blockPeerMessages(userId: string, peerId: string): Promise<{ blocked: boolean }> {
+    assertObjectId(userId, 'userId');
+    assertObjectId(peerId, 'peerId');
+    if (userId === peerId) {
+      throw new BadRequestError('You cannot block yourself');
+    }
+    const peer = await this.prisma.user.findUnique({ where: { id: peerId }, select: { id: true } });
+    if (!peer) throw new NotFoundError('User not found');
+
+    await this.prisma.messageBlock.upsert({
+      where: { blockerId_blockedUserId: { blockerId: userId, blockedUserId: peerId } },
+      create: { blockerId: userId, blockedUserId: peerId },
+      update: {},
+    });
+    return { blocked: true };
+  }
+
+  async unblockPeerMessages(userId: string, peerId: string): Promise<{ unblocked: boolean }> {
+    assertObjectId(userId, 'userId');
+    assertObjectId(peerId, 'peerId');
+    await this.prisma.messageBlock.deleteMany({
+      where: { blockerId: userId, blockedUserId: peerId },
+    });
+    return { unblocked: true };
   }
 }

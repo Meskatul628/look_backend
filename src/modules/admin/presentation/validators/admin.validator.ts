@@ -142,3 +142,8 @@ export const listAdminReportsQuerySchema = z.object({
 export const updateAdminReportStatusSchema = z.object({
   status: z.enum(['OPEN', 'REVIEWED', 'DISMISSED']),
 });
+
+export const updateAdminLegalConfigSchema = z.object({
+  termsContent: z.string().trim().min(10, 'Terms & Conditions must be at least 10 characters').max(20000),
+  privacyContent: z.string().trim().min(10, 'Privacy Policy must be at least 10 characters').max(20000),
+});

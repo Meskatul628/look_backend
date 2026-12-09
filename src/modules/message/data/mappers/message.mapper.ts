@@ -75,6 +75,8 @@ export function toChatMessageEntity(
     type: string;
     text: string;
     giftPayload: Prisma.JsonValue | null;
+    mediaUrl?: string | null;
+    mediaDurationMs?: number | null;
     replyTo?: Prisma.JsonValue | null;
     isRead: boolean;
     deliveredAt: Date | null;
@@ -95,6 +97,8 @@ export function toChatMessageEntity(
       msg.giftPayload && typeof msg.giftPayload === 'object' && !Array.isArray(msg.giftPayload)
         ? (msg.giftPayload as Record<string, unknown>)
         : null,
+    mediaUrl: msg.mediaUrl ?? null,
+    mediaDurationMs: msg.mediaDurationMs ?? null,
     replyTo: parseReplyTo(msg.replyTo),
     isRead: msg.isRead,
     deliveredAt: msg.deliveredAt ? msg.deliveredAt.toISOString() : null,

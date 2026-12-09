@@ -17,6 +17,19 @@ export class MediaService {
     return this.mediaRepo.createPost(authorId, content, mediaItems, uploadedFiles);
   }
 
+  updatePost(
+    userId: string,
+    postId: string,
+    content: string,
+    keepMediaUrls?: string[],
+    uploadedFiles?: UploadedMediaFile[],
+  ) {
+    if (!this.mediaRepo.updatePost) {
+      throw new Error('Post update not supported');
+    }
+    return this.mediaRepo.updatePost(userId, postId, content, keepMediaUrls, uploadedFiles);
+  }
+
   deletePost(userId: string, postId: string) {
     return this.mediaRepo.deletePost(userId, postId);
   }

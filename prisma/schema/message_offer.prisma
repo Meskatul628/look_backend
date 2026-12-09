@@ -17,6 +17,8 @@ model ChatMessage {
   type             String    @default("TEXT")
   text             String
   giftPayload      Json?
+  mediaUrl         String?
+  mediaDurationMs  Int?
   replyToMessageId String?   @db.ObjectId
   replyTo          Json?
   isRead           Boolean   @default(false)
@@ -50,4 +52,14 @@ model UserOffer {
 
   @@unique([userId, offerId])
   @@index([userId, isNew])
+}
+
+model MessageBlock {
+  id            String   @id @default(auto()) @map("_id") @db.ObjectId
+  blockerId     String   @db.ObjectId
+  blockedUserId String   @db.ObjectId
+  createdAt     DateTime @default(now())
+
+  @@unique([blockerId, blockedUserId])
+  @@index([blockedUserId])
 }

@@ -36,7 +36,7 @@ export class LiveController {
 
   getToken = async (req: Request, res: Response): Promise<void> => {
     const role = req.query.role === 'publisher' ? 'publisher' : 'subscriber';
-    const data = await this.liveService.getToken(req.params.roomId, role);
+    const data = await this.liveService.getToken(req.params.roomId, role, req.user!.sub);
     sendSuccess(res, data);
   };
 
@@ -57,6 +57,38 @@ export class LiveController {
   cancelMultiGuest = async (req: Request, res: Response): Promise<void> => {
     const data = await this.liveService.cancelMultiGuest(req.user!.sub, req.params.roomId);
     sendSuccess(res, data);
+  };
+
+  listGuests = async (req: Request, res: Response): Promise<void> => {
+    const data = await this.liveService.listGuests(req.params.roomId);
+    sendSuccess(res, data);
+  };
+
+  approveMultiGuest = async (req: Request, res: Response): Promise<void> => {
+    const data = await this.liveService.approveMultiGuest(
+      req.user!.sub,
+      req.params.roomId,
+      req.body.userId,
+    );
+    sendSuccess(res, data, 'Caller added to Live Now');
+  };
+
+  rejectMultiGuest = async (req: Request, res: Response): Promise<void> => {
+    const data = await this.liveService.rejectMultiGuest(
+      req.user!.sub,
+      req.params.roomId,
+      req.body.userId,
+    );
+    sendSuccess(res, data, 'Call request declined');
+  };
+
+  removeMultiGuest = async (req: Request, res: Response): Promise<void> => {
+    const data = await this.liveService.removeMultiGuest(
+      req.user!.sub,
+      req.params.roomId,
+      req.body.userId,
+    );
+    sendSuccess(res, data, 'Caller removed');
   };
 
   startPrivateCall = async (req: Request, res: Response): Promise<void> => {

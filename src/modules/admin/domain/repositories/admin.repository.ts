@@ -1,5 +1,9 @@
 import { UserRole } from '@prisma/client';
 import {
+  LegalConfigEntity,
+  UpdateLegalConfigInput,
+} from '@modules/support/domain/legal-defaults';
+import {
   AdminOfferEntity,
   CreateAdminOfferInput,
   ListAdminOffersFilter,
@@ -100,4 +104,10 @@ export interface IAdminRepository {
 
   listReports(filter?: ListAdminReportsFilter): Promise<ListAdminReportsResult>;
   updateReportStatus(reportId: string, status: AdminReportStatus): Promise<AdminReportEntity>;
+
+  getLegalConfig(): Promise<LegalConfigEntity>;
+  updateLegalConfig(
+    actorUserId: string,
+    input: UpdateLegalConfigInput,
+  ): Promise<LegalConfigEntity>;
 }

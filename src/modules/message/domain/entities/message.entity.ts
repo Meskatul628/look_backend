@@ -26,6 +26,8 @@ export interface ChatMessageEntity {
   type: string;
   text: string;
   giftPayload: Record<string, unknown> | null;
+  mediaUrl?: string | null;
+  mediaDurationMs?: number | null;
   replyTo: ReplyPreviewEntity | null;
   isRead: boolean;
   deliveredAt: string | null;
@@ -50,6 +52,8 @@ export interface ConversationMessagesEntity {
   peer: MessagePeerEntity;
   messages: ChatMessageEntity[];
   hasMore: boolean;
+  isMessageBlockedByMe?: boolean;
+  isMessageBlockedByPeer?: boolean;
 }
 
 export interface MarkConversationReadResult {
@@ -60,8 +64,23 @@ export interface MarkConversationReadResult {
 }
 
 export interface SendMessageOptions {
-  type?: 'TEXT' | 'GIFT' | 'IMAGE';
+  type?: 'TEXT' | 'GIFT' | 'IMAGE' | 'VIDEO' | 'AUDIO';
   giftPayload?: Record<string, unknown>;
+  mediaUrl?: string;
+  mediaDurationMs?: number;
+  clientMessageId?: string;
+  replyToMessageId?: string;
+}
+
+export interface UploadedChatMediaFile {
+  buffer: Buffer;
+  originalName: string;
+  mimeType: string;
+}
+
+export interface SendMediaMessageInput {
+  text?: string;
+  durationMs?: number;
   clientMessageId?: string;
   replyToMessageId?: string;
 }

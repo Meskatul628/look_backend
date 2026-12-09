@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { authMiddleware } from '@core/middleware/auth.middleware';
+import { enforceTotalUploadSize, uploadChatMedia } from '@core/middleware/upload.middleware';
 import { validateRequest } from '@core/middleware/validate.middleware';
 import { asyncHandler } from '@core/utils/async-handler';
 import {
@@ -9,7 +10,7 @@ import {
   paginationQuerySchema,
 } from '@core/validators/common.validator';
 import { MessageController } from '../controllers/message.controller';
-import { sendMessageSchema } from '../validators/message.validator';
+import { sendMediaMessageSchema, sendMessageSchema } from '../validators/message.validator';
 
 export function createMessageRoutes(controller: MessageController): Router {
   const router = Router();
@@ -36,6 +37,13 @@ export function createMessageRoutes(controller: MessageController): Router {
     asyncHandler(controller.sendMessage),
   );
   router.post(
+    '/messages/conversations/:peerId/media',
+    uploadChatMedia.single('file'),
+    enforceTotalUploadSize(),
+    validateRequest({ params: peerParams, body: sendMediaMessageSchema }),
+    asyncHandler(controller.sendMediaMessage),
+  );
+  router.post(
     '/messages/conversations/:conversationId/read',
     validateRequest({ params: conversationParams }),
     asyncHandler(controller.markConversationRead),
@@ -44,6 +52,16 @@ export function createMessageRoutes(controller: MessageController): Router {
     '/messages/conversations/by-peer/:peerId/read',
     validateRequest({ params: peerParams }),
     asyncHandler(controller.markPeerMessagesRead),
+  );
+  router.post(
+    '/messages/blocks/:peerId',
+    validateRequest({ params: peerParams }),
+    asyncHandler(controller.blockPeerMessages),
+  );
+  router.delete(
+    '/messages/blocks/:peerId',
+    validateRequest({ params: peerParams }),
+    asyncHandler(controller.unblockPeerMessages),
   );
 
   router.get(

@@ -1,6 +1,11 @@
 import { env } from '@core/config/env';
 import { ISupportEmailSender } from '@core/interfaces/otp-sender';
 import { CreateSupportTicketInput } from '../entities/support.entity';
+import {
+  DEFAULT_PRIVACY_CONTENT,
+  DEFAULT_TERMS_CONTENT,
+  LegalConfigEntity,
+} from '../legal-defaults';
 import { ISupportRepository } from '../repositories/support.repository';
 
 export class SupportService {
@@ -24,8 +29,24 @@ export class SupportService {
         ticketId: ticket.ticketId,
         subject: input.subject.trim(),
         message: input.message.trim(),
+        attachments: input.images?.map((image, i) => ({
+          filename: image.originalName || `attachment-${i + 1}.jpg`,
+          content: image.buffer,
+          contentType: image.mimeType,
+        })),
       });
     }
     return ticket;
+  }
+
+  async getLegalConfig(): Promise<LegalConfigEntity> {
+    if (this.supportRepo.getLegalConfig) {
+      return this.supportRepo.getLegalConfig();
+    }
+    return {
+      termsContent: DEFAULT_TERMS_CONTENT,
+      privacyContent: DEFAULT_PRIVACY_CONTENT,
+      updatedAt: new Date().toISOString(),
+    };
   }
 }
