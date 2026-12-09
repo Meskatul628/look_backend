@@ -26,4 +26,5 @@ export const SocketEvents = {
   LIVE_VIEWER_COUNT: 'live:viewer_count',
   LIVE_PK_UPDATE: 'live:pk_update',
   LIVE_MULTI_GUEST_UPDATE: 'live:multi_guest_update',
+  LIVE_ROOMS_UPDATED: 'live:rooms_updated',
 } as const;

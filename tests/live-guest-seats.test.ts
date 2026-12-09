@@ -61,6 +61,36 @@ function makeService(state: LiveGuestsState) {
   return { service, removeMultiGuest, emitToRoom };
 }
 
+describe('Live rooms list updates', () => {
+  it('tells every client when a live starts and ends', async () => {
+    const broadcast = vi.fn();
+    const repo = {
+      createRoom: vi.fn().mockResolvedValue(room),
+      endRoom: vi.fn().mockResolvedValue({ ended: true }),
+    } as unknown as ILiveRepository;
+    const service = new LiveService(repo, new MockLiveTokenProvider(), {
+      emitToUser: vi.fn(),
+      emitToUsers: vi.fn(),
+      emitToRoom: vi.fn(),
+      broadcast,
+    });
+
+    await service.createRoom(hostId, 'live');
+    await service.endRoom(hostId, roomId);
+
+    expect(broadcast).toHaveBeenNthCalledWith(1, SocketEvents.LIVE_ROOMS_UPDATED, {
+      roomId,
+      hostId,
+      status: 'LIVE',
+    });
+    expect(broadcast).toHaveBeenNthCalledWith(2, SocketEvents.LIVE_ROOMS_UPDATED, {
+      roomId,
+      hostId,
+      status: 'ENDED',
+    });
+  });
+});
+
 describe('Live Now guest seats', () => {
   it('issues a publisher token to the host and to approved guests only', async () => {
     const { service } = makeService({

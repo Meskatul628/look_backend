@@ -18,6 +18,12 @@ export class LiveService {
 
   async createRoom(hostId: string, mode: 'live' | 'party', title?: string) {
     const room = await this.liveRepo.createRoom(hostId, mode, title);
+    // Lets every home screen show the new live without a manual refresh.
+    this.realtimePublisher?.broadcast(SocketEvents.LIVE_ROOMS_UPDATED, {
+      roomId: room.id,
+      hostId,
+      status: 'LIVE',
+    });
     const agoraUid = agoraUidFromUserId(hostId);
     const token = await this.liveTokenProvider.generateRtcToken({
       channelName: room.channelName,
@@ -86,6 +92,11 @@ export class LiveService {
       roomId,
       viewerCount: 0,
       ended: true,
+    });
+    this.realtimePublisher?.broadcast(SocketEvents.LIVE_ROOMS_UPDATED, {
+      roomId,
+      hostId,
+      status: 'ENDED',
     });
     return res;
   }
