@@ -255,6 +255,13 @@ export async function approveRoomGuest(
         seatIndex: freeSeat,
       },
     });
+
+    // A caller the host accepts goes on camera, so they become a host too
+    // (same rule as starting Live Now or Party).
+    await prisma.user.updateMany({
+      where: { id: cleanTargetId, role: 'USER' },
+      data: { role: 'HOST' },
+    });
   }
 
   return listRoomGuests(prisma, cleanRoomId);

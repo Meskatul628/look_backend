@@ -140,3 +140,32 @@ describe('Live Now guest seats', () => {
     expect(removeMultiGuest).not.toHaveBeenCalled();
   });
 });
+
+describe('Accepting a Live Now caller', () => {
+  it('seats the caller and promotes a regular user to HOST', async () => {
+    const { approveRoomGuest } =
+      await import('@modules/live/data/repositories/prisma-live-interactions.helper');
+    const userUpdateMany = vi.fn().mockResolvedValue({ count: 1 });
+    const upsert = vi.fn().mockResolvedValue({});
+    const prisma = {
+      liveRoom: { findUnique: vi.fn().mockResolvedValue({ id: roomId, hostId, status: 'LIVE' }) },
+      multiGuestRequest: {
+        findMany: vi.fn().mockResolvedValue([]),
+        upsert,
+      },
+      user: { updateMany: userUpdateMany, findMany: vi.fn().mockResolvedValue([]) },
+    } as unknown as Parameters<typeof approveRoomGuest>[0];
+
+    await approveRoomGuest(prisma, hostId, roomId, guestId);
+
+    expect(upsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        update: { status: 'APPROVED', seatIndex: 0 },
+      }),
+    );
+    expect(userUpdateMany).toHaveBeenCalledWith({
+      where: { id: guestId, role: 'USER' },
+      data: { role: 'HOST' },
+    });
+  });
+});
