@@ -303,7 +303,7 @@ export class PrismaLiveRepository implements ILiveRepository {
       userName: user.name,
       userAvatar: user.avatarUrl ?? null,
       userLevel: user.level,
-      isVip: user.vipTier !== 'NONE',
+      isVip: !!user.vipTier && user.vipTier !== 'NONE',
     };
   }
 
