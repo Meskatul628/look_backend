@@ -1,3 +1,4 @@
+import { execSync } from 'node:child_process';
 import path from 'node:path';
 import compression from 'compression';
 import cors from 'cors';
@@ -16,6 +17,17 @@ import { requestIdMiddleware } from './core/middleware/request-id.middleware';
 import { metricsMiddleware, metricsRegistry } from './core/observability/metrics';
 import { sendSuccess } from './core/utils/api-response';
 import { registerModuleRoutes } from './modules/routes';
+
+/** Git commit the server is running (shown on /health to confirm deploys). */
+const RUNNING_COMMIT = (() => {
+  try {
+    return execSync('git rev-parse --short HEAD', { stdio: ['ignore', 'pipe', 'ignore'] })
+      .toString()
+      .trim();
+  } catch {
+    return 'unknown';
+  }
+})();
 
 export function createApp(container: AppContainer = createContainer()): Express {
   const app = express();
@@ -51,6 +63,7 @@ export function createApp(container: AppContainer = createContainer()): Express 
       status: 'up',
       env: env.NODE_ENV,
       liveProvider: env.LIVE_PROVIDER,
+      commit: RUNNING_COMMIT,
       timestamp: new Date().toISOString(),
     });
   });
@@ -113,7 +126,6 @@ export function createApp(container: AppContainer = createContainer()): Express 
   registerModuleRoutes(apiRouter, container);
 
   app.use(env.API_PREFIX, apiRouter);
-
 
   app.use((req, _res, next) => {
     next(new NotFoundError(`Route not found: ${req.method} ${req.originalUrl}`));
