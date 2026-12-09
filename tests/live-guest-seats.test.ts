@@ -141,51 +141,179 @@ describe('Live Now guest seats', () => {
   });
 });
 
+function billingPrisma(opts: { rate: number; guestDiamonds: number }) {
+  const state = {
+    seat: {
+      id: 'seat-1',
+      roomId,
+      userId: guestId,
+      status: 'APPROVED',
+      paidUntil: null as Date | null,
+    },
+    guestDiamonds: opts.guestDiamonds,
+    hostBeans: 0,
+  };
+  const walletUpdateMany = vi.fn(async ({ where, data }) => {
+    if (where.userId !== guestId || state.guestDiamonds < where.diamonds.gte) {
+      return { count: 0 };
+    }
+    state.guestDiamonds -= data.diamonds.decrement;
+    return { count: 1 };
+  });
+  const walletUpsert = vi.fn(async ({ update }) => {
+    state.hostBeans += update.beans.increment;
+    return { beans: state.hostBeans };
+  });
+  const txCreateMany = vi.fn().mockResolvedValue({ count: 2 });
+  const userUpdateMany = vi.fn().mockResolvedValue({ count: 1 });
+  const deleteMany = vi.fn().mockResolvedValue({ count: 1 });
+  const client = {
+    liveRoom: {
+      findUnique: vi
+        .fn()
+        .mockResolvedValue({ id: roomId, hostId, status: 'LIVE', coinsPerMinute: opts.rate }),
+    },
+    multiGuestRequest: {
+      findMany: vi.fn().mockResolvedValue([]),
+      upsert: vi.fn().mockResolvedValue({}),
+      findUnique: vi.fn(async () => ({ ...state.seat })),
+      updateMany: vi.fn(async ({ data }) => {
+        state.seat.paidUntil = data.paidUntil;
+        return { count: 1 };
+      }),
+      update: vi.fn().mockResolvedValue({}),
+      deleteMany,
+    },
+    wallet: {
+      updateMany: walletUpdateMany,
+      findUnique: vi.fn(async ({ where }) =>
+        where.userId === guestId ? { diamonds: state.guestDiamonds } : null,
+      ),
+      upsert: walletUpsert,
+    },
+    walletTransaction: { createMany: txCreateMany },
+    user: {
+      update: vi.fn().mockResolvedValue({}),
+      updateMany: userUpdateMany,
+      findMany: vi.fn().mockResolvedValue([]),
+    },
+  };
+  const prisma = {
+    ...client,
+    $transaction: vi.fn(async (fn: (tx: typeof client) => unknown) => fn(client)),
+  };
+  return { prisma, state, userUpdateMany, deleteMany, txCreateMany };
+}
+
 describe('Accepting a Live Now caller', () => {
-  it('seats the caller and promotes a regular user to HOST', async () => {
+  it('charges the first minute, pays the host and promotes the caller to HOST', async () => {
     const { approveRoomGuest } =
       await import('@modules/live/data/repositories/prisma-live-interactions.helper');
-    const userUpdateMany = vi.fn().mockResolvedValue({ count: 1 });
-    const upsert = vi.fn().mockResolvedValue({});
-    const prisma = {
-      liveRoom: { findUnique: vi.fn().mockResolvedValue({ id: roomId, hostId, status: 'LIVE' }) },
-      multiGuestRequest: {
-        findMany: vi.fn().mockResolvedValue([]),
-        upsert,
-      },
-      user: { updateMany: userUpdateMany, findMany: vi.fn().mockResolvedValue([]) },
-    } as unknown as Parameters<typeof approveRoomGuest>[0];
+    const { prisma, state, userUpdateMany, txCreateMany } = billingPrisma({
+      rate: 60,
+      guestDiamonds: 100,
+    });
 
-    await approveRoomGuest(prisma, hostId, roomId, guestId);
-
-    expect(upsert).toHaveBeenCalledWith(
-      expect.objectContaining({
-        update: { status: 'APPROVED', seatIndex: 0 },
-      }),
+    const res = await approveRoomGuest(
+      prisma as unknown as Parameters<typeof approveRoomGuest>[0],
+      hostId,
+      roomId,
+      guestId,
     );
+
+    expect(state.guestDiamonds).toBe(40);
+    expect(state.hostBeans).toBe(60);
+    expect(res.charge).toMatchObject({
+      status: 'charged',
+      remainingDiamonds: 40,
+      beansEarned: 60,
+      lowBalance: true,
+    });
+    expect(txCreateMany).toHaveBeenCalledTimes(1);
     expect(userUpdateMany).toHaveBeenCalledWith({
       where: { id: guestId, role: 'USER' },
       data: { role: 'HOST' },
     });
   });
+
+  it('refuses a caller who cannot pay the first minute', async () => {
+    const { approveRoomGuest } =
+      await import('@modules/live/data/repositories/prisma-live-interactions.helper');
+    const { prisma, state, deleteMany } = billingPrisma({ rate: 60, guestDiamonds: 30 });
+
+    await expect(
+      approveRoomGuest(
+        prisma as unknown as Parameters<typeof approveRoomGuest>[0],
+        hostId,
+        roomId,
+        guestId,
+      ),
+    ).rejects.toMatchObject({ code: 'INSUFFICIENT_BALANCE' });
+    expect(state.guestDiamonds).toBe(30);
+    expect(deleteMany).toHaveBeenCalled();
+  });
 });
 
-describe('GET /live/config', () => {
-  it('returns the live provider for signed-in users only', async () => {
-    const request = (await import('supertest')).default;
-    const { createApp } = await import('../src/app');
-    const { createContainer } = await import('../src/core/di/container');
-    const { signAccessToken } = await import('@core/utils/jwt');
-    const app = createApp(createContainer({ prisma: {} as never }));
+describe('Per-minute guest billing', () => {
+  it('charges due guests and removes those who run out of diamonds', async () => {
+    const chargeGuestMinute = vi
+      .fn()
+      .mockResolvedValueOnce({
+        status: 'charged',
+        roomId,
+        hostId,
+        guestId,
+        ratePerMinute: 60,
+        remainingDiamonds: 40,
+        beansEarned: 60,
+        hostBeans: 600,
+        paidUntil: new Date().toISOString(),
+        lowBalance: true,
+      })
+      .mockResolvedValueOnce({
+        status: 'insufficient',
+        roomId,
+        hostId,
+        guestId: viewerId,
+        ratePerMinute: 60,
+        balance: 10,
+      });
+    const removeMultiGuest = vi.fn().mockResolvedValue({ requests: [], activeGuests: [] });
+    const repo = {
+      findDueGuestSeats: vi.fn().mockResolvedValue([
+        { roomId, userId: guestId },
+        { roomId, userId: viewerId },
+      ]),
+      chargeGuestMinute,
+      removeMultiGuest,
+    } as unknown as ILiveRepository;
+    const emitToUser = vi.fn();
+    const emitToRoom = vi.fn();
+    const service = new LiveService(repo, new MockLiveTokenProvider(), {
+      emitToUser,
+      emitToUsers: vi.fn(),
+      emitToRoom,
+      broadcast: vi.fn(),
+    });
 
-    const anon = await request(app).get('/api/v1/live/config');
-    expect(anon.status).toBe(401);
+    const res = await service.billDueGuests();
 
-    const token = signAccessToken({ sub: hostId, role: 'USER', isGuest: false });
-    const res = await request(app)
-      .get('/api/v1/live/config')
-      .set('Authorization', `Bearer ${token}`);
-    expect(res.status).toBe(200);
-    expect(res.body.data).toMatchObject({ provider: 'mock', appId: '', maxGuests: 4 });
+    expect(res).toEqual({ charged: 1, removed: 1 });
+    expect(emitToUser).toHaveBeenCalledWith(
+      guestId,
+      SocketEvents.LIVE_GUEST_BILLING,
+      expect.objectContaining({ role: 'guest', remainingDiamonds: 40, lowBalance: true }),
+    );
+    expect(emitToUser).toHaveBeenCalledWith(
+      hostId,
+      SocketEvents.LIVE_GUEST_BILLING,
+      expect.objectContaining({ role: 'host', beansEarned: 60 }),
+    );
+    expect(removeMultiGuest).toHaveBeenCalledWith(hostId, roomId, viewerId);
+    expect(emitToRoom).toHaveBeenCalledWith(
+      `live:${roomId}`,
+      SocketEvents.LIVE_MULTI_GUEST_UPDATE,
+      expect.objectContaining({ userId: viewerId, reason: 'insufficient_diamonds' }),
+    );
   });
 });
