@@ -42,12 +42,17 @@ model PkBattle {
 }
 
 model MultiGuestRequest {
-  id        String   @id @default(auto()) @map("_id") @db.ObjectId
-  roomId    String   @db.ObjectId
-  userId    String   @db.ObjectId
-  status    String   @default("PENDING")
-  seatIndex Int?
-  createdAt DateTime @default(now())
+  id           String    @id @default(auto()) @map("_id") @db.ObjectId
+  roomId       String    @db.ObjectId
+  userId       String    @db.ObjectId
+  status       String    @default("PENDING")
+  seatIndex    Int?
+  /// Guest has paid for their seat up to this time (billed per started minute).
+  paidUntil    DateTime?
+  /// Diamonds this guest has paid in this room so far.
+  totalCharged Int       @default(0)
+  createdAt    DateTime  @default(now())
 
   @@unique([roomId, userId])
+  @@index([status, paidUntil])
 }

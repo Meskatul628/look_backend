@@ -6,6 +6,7 @@ import { BadRequestError, ForbiddenError, NotFoundError } from '@core/errors/app
 import { OBJECT_ID_REGEX } from '@core/validators/common.validator';
 import { LiveGuestsState, LiveRoomEntity } from '../../domain/entities/live.entity';
 import { StartPrivateCallRecord } from '../../domain/repositories/live.repository';
+import { GuestChargeResult, chargeGuestMinute } from './prisma-live-billing.helper';
 
 export function agoraUidFromUserId(userId: string): number {
   const hex = userId.replace(/[^a-fA-F0-9]/g, '').slice(-7);
@@ -149,6 +150,18 @@ export async function requestRoomMultiGuest(prisma: PrismaClient, userId: string
   if (room.hostId === cleanUserId) {
     throw new BadRequestError('You are the host of this live');
   }
+  const rate = Math.max(0, room.coinsPerMinute);
+  if (rate > 0) {
+    const wallet = await prisma.wallet.findUnique({ where: { userId: cleanUserId } });
+    const balance = wallet?.diamonds ?? 0;
+    if (balance < rate) {
+      throw new BadRequestError(
+        `You need at least ${rate} diamonds to join this live`,
+        ErrorCodes.INSUFFICIENT_BALANCE,
+        { required: rate, balance },
+      );
+    }
+  }
 
   const reqRow = await prisma.multiGuestRequest.upsert({
     where: { roomId_userId: { roomId: cleanRoomId, userId: cleanUserId } },
@@ -219,7 +232,7 @@ export async function approveRoomGuest(
   hostId: string,
   roomId: string,
   targetUserId: string,
-): Promise<LiveGuestsState> {
+): Promise<LiveGuestsState & { charge?: GuestChargeResult }> {
   const cleanHostId = assertLiveObjectId(hostId, 'hostId');
   const cleanRoomId = assertLiveObjectId(roomId, 'roomId');
   const cleanTargetId = assertLiveObjectId(targetUserId, 'userId');
@@ -242,19 +255,35 @@ export async function approveRoomGuest(
   }
 
   if (!alreadyApproved) {
-    const usedSeats = new Set(approved.map((g) => g.seatIndex).filter((s): s is number => s !== null));
+    const usedSeats = new Set(
+      approved.map((g) => g.seatIndex).filter((s): s is number => s !== null),
+    );
     const freeSeat = [0, 1, 2, 3].find((s) => !usedSeats.has(s)) ?? approved.length;
 
     await prisma.multiGuestRequest.upsert({
       where: { roomId_userId: { roomId: cleanRoomId, userId: cleanTargetId } },
-      update: { status: 'APPROVED', seatIndex: freeSeat },
+      update: { status: 'APPROVED', seatIndex: freeSeat, paidUntil: null },
       create: {
         roomId: cleanRoomId,
         userId: cleanTargetId,
         status: 'APPROVED',
         seatIndex: freeSeat,
+        paidUntil: null,
       },
     });
+
+    // The first minute is paid when the host accepts.
+    const charge = await chargeGuestMinute(prisma, cleanRoomId, cleanTargetId);
+    if (charge.status === 'insufficient') {
+      await prisma.multiGuestRequest.deleteMany({
+        where: { roomId: cleanRoomId, userId: cleanTargetId },
+      });
+      throw new BadRequestError(
+        'This user does not have enough diamonds to join',
+        ErrorCodes.INSUFFICIENT_BALANCE,
+        { required: charge.ratePerMinute, balance: charge.balance, userId: cleanTargetId },
+      );
+    }
 
     // A caller the host accepts goes on camera, so they become a host too
     // (same rule as starting Live Now or Party).
@@ -262,6 +291,7 @@ export async function approveRoomGuest(
       where: { id: cleanTargetId, role: 'USER' },
       data: { role: 'HOST' },
     });
+    return { ...(await listRoomGuests(prisma, cleanRoomId)), charge };
   }
 
   return listRoomGuests(prisma, cleanRoomId);

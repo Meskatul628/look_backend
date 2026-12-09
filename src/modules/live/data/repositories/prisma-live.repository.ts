@@ -1,8 +1,17 @@
 import crypto from 'node:crypto';
 import { PrismaClient } from '@prisma/client';
 import { ForbiddenError, NotFoundError } from '@core/errors/app-error';
-import { LiveGuestsState, LiveRoomEntity, LiveSenderSummary } from '../../domain/entities/live.entity';
+import {
+  LiveGuestsState,
+  LiveRoomEntity,
+  LiveSenderSummary,
+} from '../../domain/entities/live.entity';
 import { ILiveRepository, StartPrivateCallRecord } from '../../domain/repositories/live.repository';
+import {
+  GuestChargeResult,
+  chargeGuestMinute,
+  findDueGuestSeats,
+} from './prisma-live-billing.helper';
 import {
   approveRoomGuest,
   assertLiveObjectId,
@@ -55,6 +64,7 @@ export class PrismaLiveRepository implements ILiveRepository {
     hostId: string,
     mode: 'live' | 'party',
     title?: string,
+    callRate?: number,
   ): Promise<LiveRoomEntity> {
     const cleanHostId = assertLiveObjectId(hostId, 'hostId');
     const host = await this.prisma.user.findUnique({
@@ -71,10 +81,18 @@ export class PrismaLiveRepository implements ILiveRepository {
     if (!host) throw new NotFoundError('Host user not found');
 
     // Automatically promote regular USER to HOST when starting Live Now or Party.
-    if (host.role === 'USER') {
+    // A rate chosen for this live also becomes the host's default.
+    const rate =
+      typeof callRate === 'number' && Number.isFinite(callRate)
+        ? Math.max(0, Math.round(callRate))
+        : host.callCoinsPerMinute;
+    if (host.role === 'USER' || rate !== host.callCoinsPerMinute) {
       await this.prisma.user.update({
         where: { id: cleanHostId },
-        data: { role: 'HOST' },
+        data: {
+          ...(host.role === 'USER' ? { role: 'HOST' as const } : {}),
+          ...(rate !== host.callCoinsPerMinute ? { callCoinsPerMinute: rate } : {}),
+        },
       });
     }
 
@@ -92,7 +110,7 @@ export class PrismaLiveRepository implements ILiveRepository {
         mode,
         status: 'LIVE',
         countryFlag: host.countryFlag,
-        coinsPerMinute: host.callCoinsPerMinute,
+        coinsPerMinute: rate,
         viewerCount: 1,
       },
     });
@@ -181,6 +199,8 @@ export class PrismaLiveRepository implements ILiveRepository {
         viewerCount: 0,
       },
     });
+    // Guests stop paying the moment the live ends.
+    await this.prisma.multiGuestRequest.deleteMany({ where: { roomId: cleanRoomId } });
 
     return { ended: true };
   }
@@ -224,8 +244,20 @@ export class PrismaLiveRepository implements ILiveRepository {
     return listRoomGuests(this.prisma, roomId);
   }
 
-  approveMultiGuest(hostId: string, roomId: string, targetUserId: string): Promise<LiveGuestsState> {
+  approveMultiGuest(
+    hostId: string,
+    roomId: string,
+    targetUserId: string,
+  ): Promise<LiveGuestsState & { charge?: GuestChargeResult }> {
     return approveRoomGuest(this.prisma, hostId, roomId, targetUserId);
+  }
+
+  findDueGuestSeats(now?: Date): Promise<{ roomId: string; userId: string }[]> {
+    return findDueGuestSeats(this.prisma, now);
+  }
+
+  chargeGuestMinute(roomId: string, guestId: string, now?: Date): Promise<GuestChargeResult> {
+    return chargeGuestMinute(this.prisma, roomId, guestId, now);
   }
 
   rejectMultiGuest(hostId: string, roomId: string, targetUserId: string): Promise<LiveGuestsState> {

@@ -1,8 +1,10 @@
-import { ForbiddenError } from '@core/errors/app-error';
+import { ErrorCodes } from '@core/constants/error-codes';
+import { AppError, ForbiddenError } from '@core/errors/app-error';
 import { ILiveTokenProvider, LiveRole } from '@core/interfaces/live-token-provider';
 import { IRealtimePublisher } from '@core/interfaces/realtime-publisher';
 import { SocketEvents } from '@core/socket/socket-events';
 import { agoraUidFromUserId } from '../../data/repositories/prisma-live-interactions.helper';
+import type { GuestChargeResult } from '../../data/repositories/prisma-live-billing.helper';
 import { ILiveRepository } from '../repositories/live.repository';
 
 export class LiveService {
@@ -16,8 +18,8 @@ export class LiveService {
     return this.liveRepo.listRooms(mode, page, limit);
   }
 
-  async createRoom(hostId: string, mode: 'live' | 'party', title?: string) {
-    const room = await this.liveRepo.createRoom(hostId, mode, title);
+  async createRoom(hostId: string, mode: 'live' | 'party', title?: string, callRate?: number) {
+    const room = await this.liveRepo.createRoom(hostId, mode, title, callRate);
     // Lets every home screen show the new live without a manual refresh.
     this.realtimePublisher?.broadcast(SocketEvents.LIVE_ROOMS_UPDATED, {
       roomId: room.id,
@@ -176,7 +178,19 @@ export class LiveService {
     if (!this.liveRepo.approveMultiGuest) {
       throw new Error('Guest approval not supported');
     }
-    const guests = await this.liveRepo.approveMultiGuest(hostId, roomId, targetUserId);
+    let result: Awaited<ReturnType<NonNullable<ILiveRepository['approveMultiGuest']>>>;
+    try {
+      result = await this.liveRepo.approveMultiGuest(hostId, roomId, targetUserId);
+    } catch (err) {
+      if (err instanceof AppError && err.code === ErrorCodes.INSUFFICIENT_BALANCE) {
+        // The request was dropped: tell the caller to top up.
+        await this.emitGuestUpdate(roomId, targetUserId, 'REJECTED', 'rejected', {
+          reason: 'insufficient_diamonds',
+        });
+      }
+      throw err;
+    }
+    const { charge, ...guests } = result;
     this.realtimePublisher?.emitToRoom?.(`live:${roomId}`, SocketEvents.LIVE_MULTI_GUEST_UPDATE, {
       roomId,
       userId: targetUserId,
@@ -184,7 +198,106 @@ export class LiveService {
       action: 'approved',
       ...guests,
     });
+    if (charge) this.emitBilling(charge);
     return guests;
+  }
+
+  /**
+   * Charges every seated guest whose paid minute has ended. Guests who cannot
+   * pay for another minute are taken off their seat. Runs on a timer.
+   */
+  async billDueGuests(now: Date = new Date()): Promise<{ charged: number; removed: number }> {
+    if (!this.liveRepo.findDueGuestSeats || !this.liveRepo.chargeGuestMinute) {
+      return { charged: 0, removed: 0 };
+    }
+    const due = await this.liveRepo.findDueGuestSeats(now);
+    let charged = 0;
+    let removed = 0;
+    for (const seat of due) {
+      try {
+        const res = await this.liveRepo.chargeGuestMinute(seat.roomId, seat.userId, now);
+        if (res.status === 'charged' || res.status === 'free') {
+          charged++;
+          this.emitBilling(res);
+        } else if (res.status === 'insufficient') {
+          removed++;
+          await this.removeForNoBalance(res.hostId, seat.roomId, seat.userId);
+        } else {
+          const room = await this.liveRepo.getRoomById(seat.roomId).catch(() => null);
+          if (!room || room.status !== 'LIVE') {
+            // Seat left over from a live that already ended.
+            await this.liveRepo.removeMultiGuest?.(seat.userId, seat.roomId, seat.userId);
+          }
+        }
+      } catch {
+        // One guest failing must not stop billing for the others.
+      }
+    }
+    return { charged, removed };
+  }
+
+  private async removeForNoBalance(hostId: string, roomId: string, guestId: string) {
+    if (!this.liveRepo.removeMultiGuest) return;
+    const guests = await this.liveRepo.removeMultiGuest(hostId, roomId, guestId);
+    this.realtimePublisher?.emitToRoom?.(`live:${roomId}`, SocketEvents.LIVE_MULTI_GUEST_UPDATE, {
+      roomId,
+      userId: guestId,
+      status: 'REMOVED',
+      action: 'removed',
+      reason: 'insufficient_diamonds',
+      ...guests,
+    });
+  }
+
+  private async emitGuestUpdate(
+    roomId: string,
+    userId: string,
+    status: string,
+    action: string,
+    extra: Record<string, unknown> = {},
+  ) {
+    const guests = this.liveRepo.listGuests
+      ? await this.liveRepo.listGuests(roomId)
+      : { requests: [], activeGuests: [] };
+    this.realtimePublisher?.emitToRoom?.(`live:${roomId}`, SocketEvents.LIVE_MULTI_GUEST_UPDATE, {
+      roomId,
+      userId,
+      status,
+      action,
+      ...extra,
+      ...guests,
+    });
+  }
+
+  /** Tells the guest (diamonds left) and the host (beans earned). */
+  private emitBilling(charge: GuestChargeResult) {
+    if (charge.status === 'charged') {
+      this.realtimePublisher?.emitToUser(charge.guestId, SocketEvents.LIVE_GUEST_BILLING, {
+        roomId: charge.roomId,
+        role: 'guest',
+        ratePerMinute: charge.ratePerMinute,
+        charged: charge.ratePerMinute,
+        remainingDiamonds: charge.remainingDiamonds,
+        paidUntil: charge.paidUntil,
+        lowBalance: charge.lowBalance,
+      });
+      this.realtimePublisher?.emitToUser(charge.hostId, SocketEvents.LIVE_GUEST_BILLING, {
+        roomId: charge.roomId,
+        role: 'host',
+        guestId: charge.guestId,
+        beansEarned: charge.beansEarned,
+        hostBeans: charge.hostBeans,
+      });
+    } else if (charge.status === 'free') {
+      this.realtimePublisher?.emitToUser(charge.guestId, SocketEvents.LIVE_GUEST_BILLING, {
+        roomId: charge.roomId,
+        role: 'guest',
+        ratePerMinute: 0,
+        charged: 0,
+        paidUntil: charge.paidUntil,
+        lowBalance: false,
+      });
+    }
   }
 
   async rejectMultiGuest(hostId: string, roomId: string, targetUserId: string) {

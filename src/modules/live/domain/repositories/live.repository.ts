@@ -1,4 +1,5 @@
 import { LiveGuestsState, LiveRoomEntity, LiveSenderSummary } from '../entities/live.entity';
+import type { GuestChargeResult } from '../../data/repositories/prisma-live-billing.helper';
 
 export interface StartPrivateCallRecord {
   room: LiveRoomEntity;
@@ -12,7 +13,12 @@ export interface StartPrivateCallRecord {
 
 export interface ILiveRepository {
   listRooms(mode?: 'live' | 'party', page?: number, limit?: number): Promise<LiveRoomEntity[]>;
-  createRoom(hostId: string, mode: 'live' | 'party', title?: string): Promise<LiveRoomEntity>;
+  createRoom(
+    hostId: string,
+    mode: 'live' | 'party',
+    title?: string,
+    callRate?: number,
+  ): Promise<LiveRoomEntity>;
   joinRoom(userId: string, roomId: string): Promise<LiveRoomEntity>;
   leaveRoom(userId: string, roomId: string): Promise<{ left: boolean; viewerCount: number }>;
   endRoom(hostId: string, roomId: string): Promise<{ ended: boolean }>;
@@ -29,12 +35,12 @@ export interface ILiveRepository {
     hostId: string,
     roomId: string,
     targetUserId: string,
-  ): Promise<LiveGuestsState>;
-  rejectMultiGuest?(
-    hostId: string,
-    roomId: string,
-    targetUserId: string,
-  ): Promise<LiveGuestsState>;
+  ): Promise<LiveGuestsState & { charge?: GuestChargeResult }>;
+  /** Seated guests whose paid minute has run out. */
+  findDueGuestSeats?(now?: Date): Promise<{ roomId: string; userId: string }[]>;
+  /** Charges one more minute for a seated guest. */
+  chargeGuestMinute?(roomId: string, guestId: string, now?: Date): Promise<GuestChargeResult>;
+  rejectMultiGuest?(hostId: string, roomId: string, targetUserId: string): Promise<LiveGuestsState>;
   removeMultiGuest?(
     actorUserId: string,
     roomId: string,

@@ -3,6 +3,8 @@ import { z } from 'zod';
 export const createRoomSchema = z.object({
   mode: z.enum(['live', 'party']).default('live'),
   title: z.string().trim().max(100).optional(),
+  /** Diamonds a Live Now guest pays per minute (0 = free). */
+  callRate: z.coerce.number().int().min(0).max(100000).optional(),
 });
 
 export const togglePkSchema = z.object({
