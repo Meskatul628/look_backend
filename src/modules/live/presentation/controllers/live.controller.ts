@@ -79,6 +79,15 @@ export class LiveController {
     sendSuccess(res, data);
   };
 
+  listComments = async (req: Request, res: Response): Promise<void> => {
+    const limit = Number(req.query.limit ?? 30);
+    const data = await this.liveService.listComments(
+      req.params.roomId,
+      Number.isFinite(limit) ? limit : 30,
+    );
+    sendSuccess(res, data);
+  };
+
   listGuests = async (req: Request, res: Response): Promise<void> => {
     const data = await this.liveService.listGuests(req.params.roomId);
     sendSuccess(res, data);

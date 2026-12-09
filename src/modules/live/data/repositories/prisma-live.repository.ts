@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { PrismaClient } from '@prisma/client';
 import { ForbiddenError, NotFoundError } from '@core/errors/app-error';
 import {
+  LiveCommentEntity,
   LiveGuestsState,
   LiveRoomEntity,
   LiveSenderSummary,
@@ -294,14 +295,70 @@ export class PrismaLiveRepository implements ILiveRepository {
     const cleanUserId = assertLiveObjectId(userId, 'userId');
     const user = await this.prisma.user.findUnique({
       where: { id: cleanUserId },
-      select: { id: true, name: true, level: true, vipTier: true },
+      select: { id: true, name: true, level: true, vipTier: true, avatarUrl: true },
     });
     if (!user) throw new NotFoundError('User not found');
     return {
       userId: user.id,
       userName: user.name,
+      userAvatar: user.avatarUrl ?? null,
       userLevel: user.level,
       isVip: user.vipTier !== 'NONE',
     };
   }
+
+  async saveComment(
+    roomId: string,
+    sender: LiveSenderSummary,
+    message: string,
+  ): Promise<LiveCommentEntity> {
+    const cleanRoomId = assertLiveObjectId(roomId, 'roomId');
+    const row = await this.prisma.liveComment.create({
+      data: {
+        roomId: cleanRoomId,
+        userId: sender.userId,
+        userName: sender.userName,
+        userAvatar: sender.userAvatar ?? null,
+        userLevel: sender.userLevel,
+        isVip: sender.isVip,
+        message,
+      },
+    });
+    return mapLiveComment(row);
+  }
+
+  async listComments(roomId: string, limit = 30): Promise<LiveCommentEntity[]> {
+    const cleanRoomId = assertLiveObjectId(roomId, 'roomId');
+    const take = Math.min(Math.max(limit, 1), 100);
+    const rows = await this.prisma.liveComment.findMany({
+      where: { roomId: cleanRoomId },
+      orderBy: { createdAt: 'desc' },
+      take,
+    });
+    return rows.reverse().map(mapLiveComment);
+  }
+}
+
+function mapLiveComment(row: {
+  id: string;
+  roomId: string;
+  userId: string;
+  userName: string;
+  userAvatar: string | null;
+  userLevel: number;
+  isVip: boolean;
+  message: string;
+  createdAt: Date;
+}): LiveCommentEntity {
+  return {
+    id: row.id,
+    roomId: row.roomId,
+    userId: row.userId,
+    userName: row.userName,
+    userAvatar: row.userAvatar,
+    userLevel: row.userLevel,
+    isVip: row.isVip,
+    message: row.message,
+    createdAt: row.createdAt.toISOString(),
+  };
 }

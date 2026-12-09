@@ -89,6 +89,8 @@ export const socketLiveJoinSchema = z.object({
 export const socketLiveCommentSchema = z.object({
   roomId: objectIdSchema,
   message: z.string().trim().min(1, 'Comment cannot be empty').max(300),
+  /** Echoed back so the sender can match its optimistic comment. */
+  clientId: z.string().trim().max(64).optional(),
 });
 
 export const socketLiveHeartSchema = z.object({

@@ -50,7 +50,10 @@ export class LiveService {
       roomId: room.id,
       viewerCount: room.viewerCount,
     });
-    return { room, token, agoraUid, ...guests };
+    const recentComments = this.liveRepo.listComments
+      ? await this.liveRepo.listComments(room.id, 30).catch(() => [])
+      : [];
+    return { room, token, agoraUid, ...guests, recentComments };
   }
 
   async leaveRoom(userId: string, roomId: string) {
@@ -165,6 +168,31 @@ export class LiveService {
       ...guests,
     });
     return { ...res, ...guests };
+  }
+
+  /** Saves a chat message and returns it ready to broadcast. */
+  async addComment(userId: string, roomId: string, message: string) {
+    const sender = await this.liveRepo.getSenderSummary(userId);
+    if (this.liveRepo.saveComment) {
+      return this.liveRepo.saveComment(roomId, sender, message);
+    }
+    return {
+      id: '',
+      roomId,
+      userId: sender.userId,
+      userName: sender.userName,
+      userAvatar: sender.userAvatar ?? null,
+      userLevel: sender.userLevel,
+      isVip: sender.isVip,
+      message,
+      createdAt: new Date().toISOString(),
+    };
+  }
+
+  listComments(roomId: string, limit = 30) {
+    return this.liveRepo.listComments
+      ? this.liveRepo.listComments(roomId, limit)
+      : Promise.resolve([]);
   }
 
   listGuests(roomId: string) {

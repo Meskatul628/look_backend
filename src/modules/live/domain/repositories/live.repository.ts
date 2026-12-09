@@ -1,4 +1,9 @@
-import { LiveGuestsState, LiveRoomEntity, LiveSenderSummary } from '../entities/live.entity';
+import {
+  LiveCommentEntity,
+  LiveGuestsState,
+  LiveRoomEntity,
+  LiveSenderSummary,
+} from '../entities/live.entity';
 import type { GuestChargeResult } from '../../data/repositories/prisma-live-billing.helper';
 
 export interface StartPrivateCallRecord {
@@ -49,4 +54,12 @@ export interface ILiveRepository {
   startPrivateCall(userId: string, roomId: string): Promise<StartPrivateCallRecord>;
   incrementHearts(roomId: string, count?: number): Promise<{ totalHearts: number }>;
   getSenderSummary(userId: string): Promise<LiveSenderSummary>;
+  /** Saves a chat message in a live room. */
+  saveComment?(
+    roomId: string,
+    sender: LiveSenderSummary,
+    message: string,
+  ): Promise<LiveCommentEntity>;
+  /** Latest [limit] messages of a room, oldest first. */
+  listComments?(roomId: string, limit?: number): Promise<LiveCommentEntity[]>;
 }
