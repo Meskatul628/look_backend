@@ -1,3 +1,4 @@
+import { ForbiddenError } from '@core/errors/app-error';
 import { ILiveTokenProvider, LiveRole } from '@core/interfaces/live-token-provider';
 import { IRealtimePublisher } from '@core/interfaces/realtime-publisher';
 import { SocketEvents } from '@core/socket/socket-events';
@@ -50,7 +51,33 @@ export class LiveService {
       roomId,
       viewerCount: res.viewerCount,
     });
+    await this.releaseGuestSeat(userId, roomId);
     return res;
+  }
+
+  /**
+   * Frees a guest's seat (or pending request) when they leave the room, so a
+   * closed app never keeps one of the 4 Live Now seats occupied.
+   */
+  private async releaseGuestSeat(userId: string, roomId: string): Promise<void> {
+    if (!this.liveRepo.listGuests || !this.liveRepo.removeMultiGuest) return;
+    try {
+      const current = await this.liveRepo.listGuests(roomId);
+      const hadSeat = [...current.requests, ...current.activeGuests].some(
+        (g) => g.userId === userId,
+      );
+      if (!hadSeat) return;
+      const guests = await this.liveRepo.removeMultiGuest(userId, roomId, userId);
+      this.realtimePublisher?.emitToRoom?.(`live:${roomId}`, SocketEvents.LIVE_MULTI_GUEST_UPDATE, {
+        roomId,
+        userId,
+        status: 'REMOVED',
+        action: 'left',
+        ...guests,
+      });
+    } catch {
+      // Best effort: leaving the room must not fail because of seat cleanup.
+    }
   }
 
   async endRoom(hostId: string, roomId: string) {
@@ -65,6 +92,18 @@ export class LiveService {
 
   async getToken(roomId: string, role: LiveRole, userId?: string) {
     const room = await this.liveRepo.getRoomById(roomId);
+    if (role === 'publisher') {
+      // Only the host and guests the host approved may publish audio/video.
+      const isHost = !!userId && room.hostId === userId;
+      let isApprovedGuest = false;
+      if (!isHost && userId && this.liveRepo.listGuests) {
+        const guests = await this.liveRepo.listGuests(roomId);
+        isApprovedGuest = guests.activeGuests.some((g) => g.userId === userId);
+      }
+      if (!isHost && !isApprovedGuest) {
+        throw new ForbiddenError('Only the host or an approved guest can publish in this live');
+      }
+    }
     const agoraUid = userId ? agoraUidFromUserId(userId) : 0;
     const token = await this.liveTokenProvider.generateRtcToken({
       channelName: room.channelName,

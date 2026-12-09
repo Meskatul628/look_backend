@@ -146,6 +146,9 @@ export async function requestRoomMultiGuest(prisma: PrismaClient, userId: string
   const room = await prisma.liveRoom.findUnique({ where: { id: cleanRoomId } });
   if (!room) throw new NotFoundError('Live room not found');
   if (room.status !== 'LIVE') throw new BadRequestError('Live room has ended');
+  if (room.hostId === cleanUserId) {
+    throw new BadRequestError('You are the host of this live');
+  }
 
   const reqRow = await prisma.multiGuestRequest.upsert({
     where: { roomId_userId: { roomId: cleanRoomId, userId: cleanUserId } },
