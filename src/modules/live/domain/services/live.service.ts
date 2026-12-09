@@ -138,6 +138,12 @@ export class LiveService {
       isPkActive: res.isPkActive,
       pkBattle: res.pkBattle,
     });
+    // Home's PK tab changes with it.
+    this.realtimePublisher?.broadcast(SocketEvents.LIVE_ROOMS_UPDATED, {
+      roomId,
+      status: 'LIVE',
+      isPkActive: res.isPkActive,
+    });
     return res;
   }
 

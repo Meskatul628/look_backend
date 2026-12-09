@@ -10,7 +10,7 @@ export class DiscoverController {
     const tab = (['all', 'party', 'pk', 'following'].includes(tabParam) ? tabParam : 'all') as
       'all' | 'party' | 'pk' | 'following';
 
-    const data = await this.discoverService.discoverHosts({
+    const page = await this.discoverService.discoverHostsPage({
       viewerId: req.user!.sub,
       tab,
       region: req.query.region ? String(req.query.region) : undefined,
@@ -18,7 +18,13 @@ export class DiscoverController {
       page: Number(req.query.page ?? 1),
       limit: Number(req.query.limit ?? 20),
     });
-    sendSuccess(res, data);
+    // data stays a plain list (older apps read it); paging info is in meta.
+    sendSuccess(res, page.items, 'OK', 200, {
+      page: page.page,
+      limit: page.limit,
+      total: page.total,
+      hasMore: page.hasMore,
+    });
   };
 
   getHostDetails = async (req: Request, res: Response): Promise<void> => {

@@ -21,3 +21,12 @@ export interface DiscoverQueryInput {
   page: number;
   limit: number;
 }
+
+export interface DiscoverHostsPage {
+  items: DiscoverHostEntity[];
+  page: number;
+  limit: number;
+  /** Live plus idle hosts matching the filters. */
+  total: number;
+  hasMore: boolean;
+}
