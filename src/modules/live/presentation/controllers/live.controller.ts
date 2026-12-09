@@ -30,7 +30,12 @@ export class LiveController {
   };
 
   createRoom = async (req: Request, res: Response): Promise<void> => {
-    const data = await this.liveService.createRoom(req.user!.sub, req.body.mode, req.body.title);
+    const data = await this.liveService.createRoom(
+      req.user!.sub,
+      req.body.mode,
+      req.body.title,
+      req.body.callRate,
+    );
     sendSuccess(res, data, 'Live room started', 201);
   };
 

@@ -3,6 +3,7 @@ import { createApp } from './app';
 import { env } from './core/config/env';
 import { connectDatabase, disconnectDatabase } from './core/database/prisma';
 import { createContainer } from './core/di/container';
+import { startLiveGuestBillingJob } from './core/jobs/live-guest-billing.job';
 import { startTokenCleanupJob } from './core/jobs/token-cleanup.job';
 import { logger } from './core/logger/logger';
 import { closeRateLimitRedis } from './core/middleware/rate-limit.middleware';
@@ -23,6 +24,7 @@ async function bootstrap(): Promise<void> {
     redisUrl: env.REDIS_URL,
   });
   const cleanupJob = startTokenCleanupJob({ runOnStart: true });
+  const billingJob = startLiveGuestBillingJob(container.liveGuestBiller);
 
   server.listen(env.PORT, () => {
     logger.info(
@@ -40,6 +42,7 @@ async function bootstrap(): Promise<void> {
   const shutdown = async (signal: string) => {
     logger.info({ signal }, 'Graceful shutdown initiated');
     cleanupJob.stop();
+    billingJob.stop();
     io.close();
     server.close(async () => {
       await Promise.all([container.close(), closeRateLimitRedis(), disconnectDatabase()]);
