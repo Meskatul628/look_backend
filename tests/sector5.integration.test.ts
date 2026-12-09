@@ -411,33 +411,26 @@ describe('Home pagination', () => {
     };
   }
 
-  it('pages through live hosts first, then idle hosts from the database', async () => {
-    const rooms = Array.from({ length: 3 }, (_, i) => room(i));
-    const standby = Array.from({ length: 4 }, (_, i) =>
-      host(`6b0bc4a172aae9e26c39${String(1000 + i).padStart(4, '0')}`, 10 + i),
-    );
-    const userFindMany = vi.fn(async (args: { skip?: number; take?: number }) => {
-      if (args.skip === undefined) return rooms.map((r, i) => host(r.hostId, i));
-      return standby.slice(args.skip, args.skip + (args.take ?? 0));
-    });
+  it('shows only live hosts, page by page', async () => {
+    const rooms = Array.from({ length: 5 }, (_, i) => room(i));
     const prisma = {
       userBlock: { findMany: vi.fn().mockResolvedValue([]) },
       userFollow: { findMany: vi.fn().mockResolvedValue([]) },
       liveRoom: { findMany: vi.fn().mockResolvedValue(rooms) },
-      user: { findMany: userFindMany, count: vi.fn().mockResolvedValue(standby.length) },
+      user: {
+        findMany: vi.fn().mockResolvedValue(rooms.map((r, i) => host(r.hostId, i))),
+        count: vi.fn().mockResolvedValue(99),
+      },
     } as unknown as PrismaClient;
     const repo = new PrismaDiscoverRepository(prisma);
 
     const p1 = await repo.discoverHostsPage({ viewerId, tab: 'all', page: 1, limit: 2 });
-    expect(p1.items.map((h) => h.live)).toEqual([true, true]);
-    expect(p1).toMatchObject({ total: 7, hasMore: true });
+    expect(p1.items.map((h) => h.name)).toEqual(['Host 0', 'Host 1']);
+    expect(p1).toMatchObject({ total: 5, hasMore: true });
 
-    const p2 = await repo.discoverHostsPage({ viewerId, tab: 'all', page: 2, limit: 2 });
-    expect(p2.items.map((h) => h.live)).toEqual([true, false]);
-    expect(p2.items[1].name).toBe('Host 10');
-
-    const p4 = await repo.discoverHostsPage({ viewerId, tab: 'all', page: 4, limit: 2 });
-    expect(p4.items.map((h) => h.name)).toEqual(['Host 13']);
-    expect(p4.hasMore).toBe(false);
+    const p3 = await repo.discoverHostsPage({ viewerId, tab: 'all', page: 3, limit: 2 });
+    expect(p3.items.map((h) => h.name)).toEqual(['Host 4']);
+    expect(p3.hasMore).toBe(false);
+    expect(p3.items.every((h) => h.live)).toBe(true);
   });
 });

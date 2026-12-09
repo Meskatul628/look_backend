@@ -57,9 +57,8 @@ export class PrismaDiscoverRepository implements IDiscoverRepository {
   }
 
   /**
-   * One page of Home: live hosts first (most viewers first), then idle hosts.
-   * Live rooms are filtered in memory; idle hosts are paged in the database,
-   * so the feed can scroll through any number of hosts.
+   * One page of Home: hosts who are live now, most viewers first.
+   * A host in a private call, banned or blocked is left out.
    */
   async discoverHostsPage(input: DiscoverQueryInput): Promise<DiscoverHostsPage> {
     this.assertObjectId(input.viewerId, 'viewerId');
@@ -141,7 +140,6 @@ export class PrismaDiscoverRepository implements IDiscoverRepository {
     const hostMap = new Map(roomHosts.map((h) => [h.id, h]));
 
     const combined: DiscoverHostEntity[] = [];
-    const seenHostIds = new Set<string>();
 
     for (const room of rooms) {
       const host = hostMap.get(room.hostId);
@@ -162,7 +160,6 @@ export class PrismaDiscoverRepository implements IDiscoverRepository {
         continue;
       }
 
-      seenHostIds.add(host.id);
       combined.push({
         roomId: room.id,
         hostId: host.id,
@@ -179,105 +176,15 @@ export class PrismaDiscoverRepository implements IDiscoverRepository {
       });
     }
 
+    // Home lists only hosts who are live right now (idle hosts are not shown).
     const start = (safePage - 1) * safeLimit;
-    const liveCount = combined.length;
-    const items = combined.slice(start, start + safeLimit);
-    let total = liveCount;
-
-    // Idle HOST accounts fill the "all" and "following" feeds after the lives.
-    if (input.tab === 'all' || input.tab === 'following') {
-      const standbyExcluded = new Set([...excludedIds, ...seenHostIds]);
-      const standbyWhere = this.standbyWhere(
-        standbyExcluded,
-        input.tab === 'following' ? followingSet : null,
-        input.region,
-        input.search,
-      );
-      const room = safeLimit - items.length;
-      const skip = Math.max(0, start - liveCount);
-      const [standbyTotal, standbyHosts] = await Promise.all([
-        this.prisma.user.count({ where: standbyWhere }),
-        room > 0
-          ? this.prisma.user.findMany({
-              where: standbyWhere,
-              orderBy: [{ isOnline: 'desc' }, { level: 'desc' }, { id: 'asc' }],
-              skip,
-              take: room,
-              select: {
-                id: true,
-                displayId: true,
-                name: true,
-                avatarUrl: true,
-                country: true,
-                countryFlag: true,
-                level: true,
-                callCoinsPerMinute: true,
-              },
-            })
-          : Promise.resolve([]),
-      ]);
-      total += standbyTotal ?? 0;
-
-      for (const host of standbyHosts) {
-        items.push({
-          roomId: '',
-          hostId: host.id,
-          displayId: host.displayId,
-          name: host.name,
-          flag: host.countryFlag,
-          coinsPerMinute: host.callCoinsPerMinute,
-          level: host.level,
-          live: false,
-          mode: 'live',
-          isPkActive: false,
-          viewerCount: 0,
-          image: host.avatarUrl,
-        });
-      }
-    }
-
+    const total = combined.length;
     return {
-      items,
+      items: combined.slice(start, start + safeLimit),
       page: safePage,
       limit: safeLimit,
       total,
       hasMore: start + safeLimit < total,
-    };
-  }
-
-  /** Idle verified hosts matching the region and search, in the database. */
-  private standbyWhere(
-    excluded: Set<string>,
-    onlyIds: Set<string> | null,
-    region?: string,
-    search?: string,
-  ): Prisma.UserWhereInput {
-    const and: Prisma.UserWhereInput[] = [
-      { OR: [{ isBanned: false }, { isBanned: null }, { isBanned: { isSet: false } }] },
-    ];
-    const r = region?.trim();
-    if (r && r.toLowerCase() !== 'all') {
-      and.push({
-        OR: [{ country: { equals: r, mode: 'insensitive' } }, { countryFlag: r }],
-      });
-    }
-    const q = search?.trim();
-    if (q) {
-      and.push({
-        OR: [
-          { name: { contains: q, mode: 'insensitive' } },
-          { displayId: { contains: q, mode: 'insensitive' } },
-        ],
-      });
-    }
-    return {
-      role: 'HOST',
-      isVerified: true,
-      id: {
-        notIn: Array.from(excluded),
-        ...(onlyIds ? { in: Array.from(onlyIds) } : {}),
-      },
-      AND: and,
     };
   }
 
