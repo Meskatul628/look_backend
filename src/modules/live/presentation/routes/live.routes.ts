@@ -64,6 +64,18 @@ export function createLiveRoutes(controller: LiveController): Router {
     validateRequest({ params: roomParams }),
     asyncHandler(controller.listComments),
   );
+  // Private (single) call: same seat flow as multi-guest; the host accepts it
+  // with /multi-guest/approve and both leave it with /multi-guest/remove.
+  router.post(
+    '/rooms/:roomId/single-call/request',
+    validateRequest({ params: roomParams }),
+    asyncHandler(controller.requestSingleCall),
+  );
+  router.delete(
+    '/rooms/:roomId/single-call/request',
+    validateRequest({ params: roomParams }),
+    asyncHandler(controller.cancelMultiGuest),
+  );
   router.get(
     '/rooms/:roomId/guests',
     validateRequest({ params: roomParams }),

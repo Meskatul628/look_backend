@@ -15,6 +15,9 @@ export interface LiveRoomEntity {
   viewerCount: number;
   heartCount: number;
   isPkActive: boolean;
+  /** A viewer is in a private (single) call with the host. */
+  isPrivateCall?: boolean;
+  privateCallUserId?: string | null;
   isFollowing?: boolean;
   pkBattle?: {
     id: string;
@@ -36,12 +39,16 @@ export interface LiveGuestEntity {
   avatarUrl: string | null;
   level: number;
   status: string;
+  /** "MULTI" (join the live) or "SINGLE" (private call). */
+  kind: string;
   seatIndex: number | null;
 }
 
 export interface LiveGuestsState {
   requests: LiveGuestEntity[];
   activeGuests: LiveGuestEntity[];
+  /** Set when this change started or ended a private call. */
+  privateCall?: { active: boolean; userId: string };
 }
 
 export interface LiveJoinResult {

@@ -79,6 +79,8 @@ export class PrismaDiscoverRepository implements IDiscoverRepository {
 
     const roomWhere: Prisma.LiveRoomWhereInput = {
       status: 'LIVE',
+      // Hosts in a private call are busy: hide them from Home.
+      OR: [{ privateCallUserId: null }, { privateCallUserId: { isSet: false } }],
       hostId: {
         notIn: Array.from(excludedIds),
         ...(input.tab === 'following' ? { in: Array.from(followingSet) } : {}),

@@ -74,6 +74,15 @@ export class LiveController {
     sendSuccess(res, data, 'Multi-guest request sent', 201);
   };
 
+  requestSingleCall = async (req: Request, res: Response): Promise<void> => {
+    const data = await this.liveService.requestMultiGuest(
+      req.user!.sub,
+      req.params.roomId,
+      'SINGLE',
+    );
+    sendSuccess(res, data, 'Private call request sent', 201);
+  };
+
   cancelMultiGuest = async (req: Request, res: Response): Promise<void> => {
     const data = await this.liveService.cancelMultiGuest(req.user!.sub, req.params.roomId);
     sendSuccess(res, data);
