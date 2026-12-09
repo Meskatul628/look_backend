@@ -5,7 +5,7 @@ name: Deploy Backend
 #   SERVER_HOST     সার্ভারের IP (যেমন 187.124.151.226)
 #   SERVER_USER     SSH user (যেমন root)
 #   SERVER_SSH_KEY  সার্ভারে ঢোকার private key  (অথবা SERVER_PASSWORD)
-#   SERVER_APP_DIR  সার্ভারে look_backend repo যে ফোল্ডারে আছে
+#   SERVER_APP_DIR  (ঐচ্ছিক) সার্ভারে look_backend repo-র ফোল্ডার; না দিলে নিজে খুঁজে নেয়
 # ঐচ্ছিক: DEPLOY_COMMAND  নিজের deploy কমান্ড দিলে নিচের auto-detect বাদ যাবে
 
 on:
@@ -36,6 +36,21 @@ jobs:
           command_timeout: 15m
           script: |
             set -e
+            if [ -z "$APP_DIR" ]; then
+              echo "==> SERVER_APP_DIR not set, searching for look_backend repo"
+              for g in $(find / -xdev -maxdepth 5 -type d -name .git -not -path "*/node_modules/*" 2>/dev/null); do
+                d=$(dirname "$g")
+                if git -C "$d" remote -v 2>/dev/null | grep -qi "look_backend"; then APP_DIR="$d"; break; fi
+              done
+            fi
+            if [ -z "$APP_DIR" ] || [ ! -d "$APP_DIR" ]; then
+              echo "Could not find backend folder. Diagnostics:" >&2
+              docker ps --format '{{.Names}}  {{.Image}}  {{.Ports}}' 2>/dev/null || true
+              command -v pm2 >/dev/null && pm2 ls || true
+              docker inspect tuki-backend --format '{{ index .Config.Labels "com.docker.compose.project.working_dir" }}' 2>/dev/null || true
+              exit 1
+            fi
+            echo "==> Using $APP_DIR"
             cd "$APP_DIR"
             echo "==> Pulling latest main"
             git fetch origin main
