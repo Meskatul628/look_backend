@@ -1,7 +1,14 @@
 import { Prisma, PrismaClient } from '@prisma/client';
 import { BadRequestError, NotFoundError } from '@core/errors/app-error';
 import { OBJECT_ID_REGEX } from '@core/validators/common.validator';
-import { DiscoverHostEntity, DiscoverQueryInput } from '../../domain/entities/discover.entity';
+import {
+  DiscoverHostEntity,
+  DiscoverHostsPage,
+  DiscoverQueryInput,
+} from '../../domain/entities/discover.entity';
+
+/** Live rooms are few, so they are filtered in memory; this caps the scan. */
+const MAX_LIVE_ROOMS = 500;
 import { IDiscoverRepository } from '../../domain/repositories/discover.repository';
 
 export class PrismaDiscoverRepository implements IDiscoverRepository {
@@ -46,10 +53,26 @@ export class PrismaDiscoverRepository implements IDiscoverRepository {
   }
 
   async discoverHosts(input: DiscoverQueryInput): Promise<DiscoverHostEntity[]> {
+    return (await this.discoverHostsPage(input)).items;
+  }
+
+  /**
+   * One page of Home: live hosts first (most viewers first), then idle hosts.
+   * Live rooms are filtered in memory; idle hosts are paged in the database,
+   * so the feed can scroll through any number of hosts.
+   */
+  async discoverHostsPage(input: DiscoverQueryInput): Promise<DiscoverHostsPage> {
     this.assertObjectId(input.viewerId, 'viewerId');
 
-    const safePage = Math.max(input.page, 1);
-    const safeLimit = Math.min(Math.max(input.limit, 1), 50);
+    const safePage = Math.max(Math.floor(input.page) || 1, 1);
+    const safeLimit = Math.min(Math.max(Math.floor(input.limit) || 20, 1), 50);
+    const empty: DiscoverHostsPage = {
+      items: [],
+      page: safePage,
+      limit: safeLimit,
+      total: 0,
+      hasMore: false,
+    };
 
     const [blocks, followingRows] = await Promise.all([
       this.prisma.userBlock.findMany({
@@ -74,7 +97,7 @@ export class PrismaDiscoverRepository implements IDiscoverRepository {
 
     const followingSet = new Set(followingRows.map((f) => f.followingId));
     if (input.tab === 'following' && followingSet.size === 0) {
-      return [];
+      return empty;
     }
 
     const roomWhere: Prisma.LiveRoomWhereInput = {
@@ -92,7 +115,7 @@ export class PrismaDiscoverRepository implements IDiscoverRepository {
     const rooms = await this.prisma.liveRoom.findMany({
       where: roomWhere,
       orderBy: [{ viewerCount: 'desc' }, { startedAt: 'desc' }],
-      take: 100,
+      take: MAX_LIVE_ROOMS,
     });
 
     const hostIdsFromRooms = Array.from(new Set(rooms.map((r) => r.hostId)));
@@ -156,51 +179,47 @@ export class PrismaDiscoverRepository implements IDiscoverRepository {
       });
     }
 
-    // Include idle HOST accounts on "all" and "following" tabs when no live rooms fill the feed
+    const start = (safePage - 1) * safeLimit;
+    const liveCount = combined.length;
+    const items = combined.slice(start, start + safeLimit);
+    let total = liveCount;
+
+    // Idle HOST accounts fill the "all" and "following" feeds after the lives.
     if (input.tab === 'all' || input.tab === 'following') {
       const standbyExcluded = new Set([...excludedIds, ...seenHostIds]);
-      const standbyWhere: Prisma.UserWhereInput = {
-        role: 'HOST',
-        isVerified: true,
-        OR: [{ isBanned: false }, { isBanned: null }, { isBanned: { isSet: false } }],
-        id: {
-          notIn: Array.from(standbyExcluded),
-          ...(input.tab === 'following' ? { in: Array.from(followingSet) } : {}),
-        },
-      };
-
-      const standbyHosts = await this.prisma.user.findMany({
-        where: standbyWhere,
-        orderBy: [{ isOnline: 'desc' }, { level: 'desc' }],
-        take: 100,
-        select: {
-          id: true,
-          displayId: true,
-          name: true,
-          avatarUrl: true,
-          country: true,
-          countryFlag: true,
-          level: true,
-          callCoinsPerMinute: true,
-        },
-      });
+      const standbyWhere = this.standbyWhere(
+        standbyExcluded,
+        input.tab === 'following' ? followingSet : null,
+        input.region,
+        input.search,
+      );
+      const room = safeLimit - items.length;
+      const skip = Math.max(0, start - liveCount);
+      const [standbyTotal, standbyHosts] = await Promise.all([
+        this.prisma.user.count({ where: standbyWhere }),
+        room > 0
+          ? this.prisma.user.findMany({
+              where: standbyWhere,
+              orderBy: [{ isOnline: 'desc' }, { level: 'desc' }, { id: 'asc' }],
+              skip,
+              take: room,
+              select: {
+                id: true,
+                displayId: true,
+                name: true,
+                avatarUrl: true,
+                country: true,
+                countryFlag: true,
+                level: true,
+                callCoinsPerMinute: true,
+              },
+            })
+          : Promise.resolve([]),
+      ]);
+      total += standbyTotal ?? 0;
 
       for (const host of standbyHosts) {
-        if (
-          !this.matchesFilters(
-            {
-              name: host.name,
-              displayId: host.displayId,
-              country: host.country,
-              flag: host.countryFlag,
-            },
-            input.region,
-            input.search,
-          )
-        ) {
-          continue;
-        }
-        combined.push({
+        items.push({
           roomId: '',
           hostId: host.id,
           displayId: host.displayId,
@@ -217,8 +236,49 @@ export class PrismaDiscoverRepository implements IDiscoverRepository {
       }
     }
 
-    const start = (safePage - 1) * safeLimit;
-    return combined.slice(start, start + safeLimit);
+    return {
+      items,
+      page: safePage,
+      limit: safeLimit,
+      total,
+      hasMore: start + safeLimit < total,
+    };
+  }
+
+  /** Idle verified hosts matching the region and search, in the database. */
+  private standbyWhere(
+    excluded: Set<string>,
+    onlyIds: Set<string> | null,
+    region?: string,
+    search?: string,
+  ): Prisma.UserWhereInput {
+    const and: Prisma.UserWhereInput[] = [
+      { OR: [{ isBanned: false }, { isBanned: null }, { isBanned: { isSet: false } }] },
+    ];
+    const r = region?.trim();
+    if (r && r.toLowerCase() !== 'all') {
+      and.push({
+        OR: [{ country: { equals: r, mode: 'insensitive' } }, { countryFlag: r }],
+      });
+    }
+    const q = search?.trim();
+    if (q) {
+      and.push({
+        OR: [
+          { name: { contains: q, mode: 'insensitive' } },
+          { displayId: { contains: q, mode: 'insensitive' } },
+        ],
+      });
+    }
+    return {
+      role: 'HOST',
+      isVerified: true,
+      id: {
+        notIn: Array.from(excluded),
+        ...(onlyIds ? { in: Array.from(onlyIds) } : {}),
+      },
+      AND: and,
+    };
   }
 
   async getHostDetails(hostId: string): Promise<DiscoverHostEntity> {

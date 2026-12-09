@@ -53,6 +53,7 @@ describe('Sector 5 — Discover, Ranking, My Level & Invitation Tests', () => {
           ])
           .mockResolvedValueOnce([])
           .mockResolvedValue([]),
+        count: vi.fn().mockResolvedValue(0),
       },
     } as unknown as PrismaClient;
 
@@ -309,7 +310,11 @@ describe('Sector 5 — Discover, Ranking, My Level & Invitation Tests', () => {
     const lv2 = advanceLevelFromTopup(lv1.level, lv1.levelPoints, 30_000, DEFAULT_LEVEL_RULES);
     expect(lv2).toEqual({ level: 2, levelPoints: 0 });
 
-    const progressAfterLv2 = computeLevelStageProgress(lv2.level, lv2.levelPoints, DEFAULT_LEVEL_RULES);
+    const progressAfterLv2 = computeLevelStageProgress(
+      lv2.level,
+      lv2.levelPoints,
+      DEFAULT_LEVEL_RULES,
+    );
     expect(progressAfterLv2).toMatchObject({
       level: 2,
       points: 0,
@@ -373,5 +378,66 @@ describe('Sector 5 — Discover, Ranking, My Level & Invitation Tests', () => {
       .set('Authorization', `Bearer ${token}`);
     expect(okRanking.status).toBe(200);
     expect(okRanking.body.data[0].name).toBe('Star');
+  });
+});
+
+describe('Home pagination', () => {
+  const viewerId = '6b0bc4a172aae9e26c3700e1';
+
+  function room(i: number) {
+    return {
+      id: `6b0bc4a172aae9e26c37${String(1000 + i).padStart(4, '0')}`,
+      hostId: `6b0bc4a172aae9e26c38${String(1000 + i).padStart(4, '0')}`,
+      title: null,
+      mode: 'live',
+      status: 'LIVE',
+      countryFlag: '🇧🇩',
+      coinsPerMinute: 60,
+      viewerCount: 100 - i,
+      isPkActive: false,
+    };
+  }
+
+  function host(id: string, i: number) {
+    return {
+      id,
+      displayId: `${100000 + i}`,
+      name: `Host ${i}`,
+      avatarUrl: null,
+      country: 'Bangladesh',
+      countryFlag: '🇧🇩',
+      level: 1,
+      callCoinsPerMinute: 60,
+    };
+  }
+
+  it('pages through live hosts first, then idle hosts from the database', async () => {
+    const rooms = Array.from({ length: 3 }, (_, i) => room(i));
+    const standby = Array.from({ length: 4 }, (_, i) =>
+      host(`6b0bc4a172aae9e26c39${String(1000 + i).padStart(4, '0')}`, 10 + i),
+    );
+    const userFindMany = vi.fn(async (args: { skip?: number; take?: number }) => {
+      if (args.skip === undefined) return rooms.map((r, i) => host(r.hostId, i));
+      return standby.slice(args.skip, args.skip + (args.take ?? 0));
+    });
+    const prisma = {
+      userBlock: { findMany: vi.fn().mockResolvedValue([]) },
+      userFollow: { findMany: vi.fn().mockResolvedValue([]) },
+      liveRoom: { findMany: vi.fn().mockResolvedValue(rooms) },
+      user: { findMany: userFindMany, count: vi.fn().mockResolvedValue(standby.length) },
+    } as unknown as PrismaClient;
+    const repo = new PrismaDiscoverRepository(prisma);
+
+    const p1 = await repo.discoverHostsPage({ viewerId, tab: 'all', page: 1, limit: 2 });
+    expect(p1.items.map((h) => h.live)).toEqual([true, true]);
+    expect(p1).toMatchObject({ total: 7, hasMore: true });
+
+    const p2 = await repo.discoverHostsPage({ viewerId, tab: 'all', page: 2, limit: 2 });
+    expect(p2.items.map((h) => h.live)).toEqual([true, false]);
+    expect(p2.items[1].name).toBe('Host 10');
+
+    const p4 = await repo.discoverHostsPage({ viewerId, tab: 'all', page: 4, limit: 2 });
+    expect(p4.items.map((h) => h.name)).toEqual(['Host 13']);
+    expect(p4.hasMore).toBe(false);
   });
 });
