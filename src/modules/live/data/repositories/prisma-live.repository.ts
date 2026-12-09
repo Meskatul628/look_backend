@@ -36,6 +36,8 @@ export class PrismaLiveRepository implements ILiveRepository {
     const rooms = await this.prisma.liveRoom.findMany({
       where: {
         status: 'LIVE',
+        // Hosts in a private call are busy: keep them off the list.
+        OR: [{ privateCallUserId: null }, { privateCallUserId: { isSet: false } }],
         ...(mode ? { mode } : {}),
       },
       orderBy: [{ viewerCount: 'desc' }, { startedAt: 'desc' }],
@@ -129,6 +131,13 @@ export class PrismaLiveRepository implements ILiveRepository {
     const existing = await this.prisma.liveRoom.findUnique({ where: { id: cleanRoomId } });
     if (!existing) throw new NotFoundError('Live room not found');
     if (existing.status !== 'LIVE') throw new NotFoundError('Live room has ended');
+    if (
+      existing.privateCallUserId &&
+      existing.privateCallUserId !== cleanUserId &&
+      existing.hostId !== cleanUserId
+    ) {
+      throw new ForbiddenError('The host is in a private call right now');
+    }
 
     const updated = await this.prisma.liveRoom.update({
       where: { id: cleanRoomId },
@@ -197,6 +206,7 @@ export class PrismaLiveRepository implements ILiveRepository {
         endedAt: new Date(),
         isPkActive: false,
         activePkId: null,
+        privateCallUserId: null,
         viewerCount: 0,
       },
     });
@@ -233,8 +243,9 @@ export class PrismaLiveRepository implements ILiveRepository {
   async requestMultiGuest(
     userId: string,
     roomId: string,
+    kind: 'MULTI' | 'SINGLE' = 'MULTI',
   ): Promise<{ requestId: string; status: string }> {
-    return requestRoomMultiGuest(this.prisma, userId, roomId);
+    return requestRoomMultiGuest(this.prisma, userId, roomId, kind);
   }
 
   async cancelMultiGuest(userId: string, roomId: string): Promise<{ cancelled: boolean }> {

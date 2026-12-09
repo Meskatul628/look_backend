@@ -141,7 +141,7 @@ describe('Live Now guest seats', () => {
   });
 });
 
-function billingPrisma(opts: { rate: number; guestDiamonds: number }) {
+function billingPrisma(opts: { rate: number; guestDiamonds: number; kind?: string }) {
   const state = {
     seat: {
       id: 'seat-1',
@@ -167,16 +167,18 @@ function billingPrisma(opts: { rate: number; guestDiamonds: number }) {
   const txCreateMany = vi.fn().mockResolvedValue({ count: 2 });
   const userUpdateMany = vi.fn().mockResolvedValue({ count: 1 });
   const deleteMany = vi.fn().mockResolvedValue({ count: 1 });
+  const roomUpdate = vi.fn().mockResolvedValue({});
   const client = {
     liveRoom: {
       findUnique: vi
         .fn()
         .mockResolvedValue({ id: roomId, hostId, status: 'LIVE', coinsPerMinute: opts.rate }),
+      update: roomUpdate,
     },
     multiGuestRequest: {
       findMany: vi.fn().mockResolvedValue([]),
       upsert: vi.fn().mockResolvedValue({}),
-      findUnique: vi.fn(async () => ({ ...state.seat })),
+      findUnique: vi.fn(async () => ({ ...state.seat, kind: opts.kind ?? 'MULTI' })),
       updateMany: vi.fn(async ({ data }) => {
         state.seat.paidUntil = data.paidUntil;
         return { count: 1 };
@@ -202,7 +204,7 @@ function billingPrisma(opts: { rate: number; guestDiamonds: number }) {
     ...client,
     $transaction: vi.fn(async (fn: (tx: typeof client) => unknown) => fn(client)),
   };
-  return { prisma, state, userUpdateMany, deleteMany, txCreateMany };
+  return { prisma, state, userUpdateMany, deleteMany, txCreateMany, roomUpdate };
 }
 
 describe('Accepting a Live Now caller', () => {
@@ -417,5 +419,91 @@ describe('Live comments over Socket.IO', () => {
     const second = await send(SocketEvents.LIVE_COMMENT, { roomId, message: 'two' });
     expect(first.ok).toBe(true);
     expect(second.ok).toBe(false);
+  });
+});
+
+describe('Private (single) call', () => {
+  it('accepting a single call removes other guests and makes the room private', async () => {
+    const { approveRoomGuest } =
+      await import('@modules/live/data/repositories/prisma-live-interactions.helper');
+    const { prisma, deleteMany, roomUpdate, state } = billingPrisma({
+      rate: 20,
+      guestDiamonds: 100,
+      kind: 'SINGLE',
+    });
+
+    const res = await approveRoomGuest(
+      prisma as unknown as Parameters<typeof approveRoomGuest>[0],
+      hostId,
+      roomId,
+      guestId,
+    );
+
+    expect(state.guestDiamonds).toBe(80);
+    expect(deleteMany).toHaveBeenCalledWith({
+      where: { roomId, userId: { not: guestId } },
+    });
+    expect(roomUpdate).toHaveBeenCalledWith({
+      where: { id: roomId },
+      data: { privateCallUserId: guestId },
+    });
+    expect(res.privateCall).toEqual({ active: true, userId: guestId });
+  });
+
+  it('the room opens again when the private caller leaves', async () => {
+    const { removeRoomGuest } =
+      await import('@modules/live/data/repositories/prisma-live-interactions.helper');
+    const roomUpdate = vi.fn().mockResolvedValue({});
+    const prisma = {
+      liveRoom: {
+        findUnique: vi
+          .fn()
+          .mockResolvedValue({ id: roomId, hostId, status: 'LIVE', privateCallUserId: guestId }),
+        update: roomUpdate,
+      },
+      multiGuestRequest: {
+        deleteMany: vi.fn().mockResolvedValue({ count: 1 }),
+        findMany: vi.fn().mockResolvedValue([]),
+      },
+      user: { findMany: vi.fn().mockResolvedValue([]) },
+    } as unknown as Parameters<typeof removeRoomGuest>[0];
+
+    const res = await removeRoomGuest(prisma, guestId, roomId, guestId);
+
+    expect(roomUpdate).toHaveBeenCalledWith({
+      where: { id: roomId },
+      data: { privateCallUserId: null },
+    });
+    expect(res.privateCall).toEqual({ active: false, userId: guestId });
+  });
+
+  it('tells the room and refreshes Home when a private call starts', async () => {
+    const repo = {
+      approveMultiGuest: vi.fn().mockResolvedValue({
+        requests: [],
+        activeGuests: [],
+        privateCall: { active: true, userId: guestId },
+      }),
+    } as unknown as ILiveRepository;
+    const emitToRoom = vi.fn();
+    const broadcast = vi.fn();
+    const service = new LiveService(repo, new MockLiveTokenProvider(), {
+      emitToUser: vi.fn(),
+      emitToUsers: vi.fn(),
+      emitToRoom,
+      broadcast,
+    });
+
+    await service.approveMultiGuest(hostId, roomId, guestId);
+
+    expect(emitToRoom).toHaveBeenCalledWith(`live:${roomId}`, SocketEvents.LIVE_PRIVATE_CALL, {
+      roomId,
+      active: true,
+      userId: guestId,
+    });
+    expect(broadcast).toHaveBeenCalledWith(
+      SocketEvents.LIVE_ROOMS_UPDATED,
+      expect.objectContaining({ roomId, status: 'PRIVATE_CALL' }),
+    );
   });
 });

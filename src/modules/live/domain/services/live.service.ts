@@ -5,6 +5,7 @@ import { IRealtimePublisher } from '@core/interfaces/realtime-publisher';
 import { SocketEvents } from '@core/socket/socket-events';
 import { agoraUidFromUserId } from '../../data/repositories/prisma-live-interactions.helper';
 import type { GuestChargeResult } from '../../data/repositories/prisma-live-billing.helper';
+import { LiveGuestsState } from '../entities/live.entity';
 import { ILiveRepository } from '../repositories/live.repository';
 
 export class LiveService {
@@ -79,6 +80,7 @@ export class LiveService {
       );
       if (!hadSeat) return;
       const guests = await this.liveRepo.removeMultiGuest(userId, roomId, userId);
+      this.emitPrivateCall(roomId, guests);
       this.realtimePublisher?.emitToRoom?.(`live:${roomId}`, SocketEvents.LIVE_MULTI_GUEST_UPDATE, {
         roomId,
         userId,
@@ -139,8 +141,8 @@ export class LiveService {
     return res;
   }
 
-  async requestMultiGuest(userId: string, roomId: string) {
-    const res = await this.liveRepo.requestMultiGuest(userId, roomId);
+  async requestMultiGuest(userId: string, roomId: string, kind: 'MULTI' | 'SINGLE' = 'MULTI') {
+    const res = await this.liveRepo.requestMultiGuest(userId, roomId, kind);
     const guests = this.liveRepo.listGuests
       ? await this.liveRepo.listGuests(roomId)
       : { requests: [], activeGuests: [] };
@@ -149,6 +151,7 @@ export class LiveService {
       userId,
       requestId: res.requestId,
       status: res.status,
+      kind,
       action: 'requested',
       ...guests,
     });
@@ -227,7 +230,26 @@ export class LiveService {
       ...guests,
     });
     if (charge) this.emitBilling(charge);
+    this.emitPrivateCall(roomId, guests);
     return guests;
+  }
+
+  /**
+   * Tells the room a private call started (everyone except the host and the
+   * caller must leave) or ended, and refreshes Home lists.
+   */
+  private emitPrivateCall(roomId: string, guests: LiveGuestsState) {
+    const change = guests.privateCall;
+    if (!change) return;
+    this.realtimePublisher?.emitToRoom?.(`live:${roomId}`, SocketEvents.LIVE_PRIVATE_CALL, {
+      roomId,
+      active: change.active,
+      userId: change.userId,
+    });
+    this.realtimePublisher?.broadcast(SocketEvents.LIVE_ROOMS_UPDATED, {
+      roomId,
+      status: change.active ? 'PRIVATE_CALL' : 'LIVE',
+    });
   }
 
   /**
@@ -254,7 +276,12 @@ export class LiveService {
           const room = await this.liveRepo.getRoomById(seat.roomId).catch(() => null);
           if (!room || room.status !== 'LIVE') {
             // Seat left over from a live that already ended.
-            await this.liveRepo.removeMultiGuest?.(seat.userId, seat.roomId, seat.userId);
+            const left = await this.liveRepo.removeMultiGuest?.(
+              seat.userId,
+              seat.roomId,
+              seat.userId,
+            );
+            if (left) this.emitPrivateCall(seat.roomId, left);
           }
         }
       } catch {
@@ -275,6 +302,7 @@ export class LiveService {
       reason: 'insufficient_diamonds',
       ...guests,
     });
+    this.emitPrivateCall(roomId, guests);
   }
 
   private async emitGuestUpdate(
@@ -355,6 +383,7 @@ export class LiveService {
       action: 'removed',
       ...guests,
     });
+    this.emitPrivateCall(roomId, guests);
     return guests;
   }
 

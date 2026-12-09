@@ -33,7 +33,11 @@ export interface ILiveRepository {
     roomId: string,
     opponentHostId?: string,
   ): Promise<{ isPkActive: boolean; pkBattle: LiveRoomEntity['pkBattle'] }>;
-  requestMultiGuest(userId: string, roomId: string): Promise<{ requestId: string; status: string }>;
+  requestMultiGuest(
+    userId: string,
+    roomId: string,
+    kind?: 'MULTI' | 'SINGLE',
+  ): Promise<{ requestId: string; status: string }>;
   cancelMultiGuest(userId: string, roomId: string): Promise<{ cancelled: boolean }>;
   listGuests?(roomId: string): Promise<LiveGuestsState>;
   approveMultiGuest?(

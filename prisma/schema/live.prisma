@@ -22,6 +22,9 @@ model LiveRoom {
   heartCount     Int            @default(0)
   isPkActive     Boolean        @default(false)
   activePkId     String?        @db.ObjectId
+  /// Viewer in a private (single) call with the host; the room is hidden
+  /// and closed to others while set.
+  privateCallUserId String?     @db.ObjectId
   startedAt      DateTime       @default(now())
   endedAt        DateTime?
 
@@ -46,6 +49,8 @@ model MultiGuestRequest {
   roomId       String    @db.ObjectId
   userId       String    @db.ObjectId
   status       String    @default("PENDING")
+  /// "MULTI" (join the live, up to 4) or "SINGLE" (private call).
+  kind         String    @default("MULTI")
   seatIndex    Int?
   /// Guest has paid for their seat up to this time (billed per started minute).
   paidUntil    DateTime?

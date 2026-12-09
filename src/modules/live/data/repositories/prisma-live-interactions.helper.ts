@@ -46,6 +46,8 @@ export function mapLiveRoom(
     viewerCount: room.viewerCount,
     heartCount: room.heartCount,
     isPkActive: room.isPkActive,
+    isPrivateCall: !!room.privateCallUserId,
+    privateCallUserId: room.privateCallUserId ?? null,
     isFollowing: options?.isFollowing,
     pkBattle: options?.pkBattle
       ? {
@@ -140,7 +142,12 @@ export async function toggleRoomPkBattle(
   };
 }
 
-export async function requestRoomMultiGuest(prisma: PrismaClient, userId: string, roomId: string) {
+export async function requestRoomMultiGuest(
+  prisma: PrismaClient,
+  userId: string,
+  roomId: string,
+  kind: 'MULTI' | 'SINGLE' = 'MULTI',
+) {
   const cleanUserId = assertLiveObjectId(userId, 'userId');
   const cleanRoomId = assertLiveObjectId(roomId, 'roomId');
 
@@ -149,6 +156,9 @@ export async function requestRoomMultiGuest(prisma: PrismaClient, userId: string
   if (room.status !== 'LIVE') throw new BadRequestError('Live room has ended');
   if (room.hostId === cleanUserId) {
     throw new BadRequestError('You are the host of this live');
+  }
+  if (room.privateCallUserId) {
+    throw new BadRequestError('The host is in a private call right now');
   }
   const rate = Math.max(0, room.coinsPerMinute);
   if (rate > 0) {
@@ -165,8 +175,8 @@ export async function requestRoomMultiGuest(prisma: PrismaClient, userId: string
 
   const reqRow = await prisma.multiGuestRequest.upsert({
     where: { roomId_userId: { roomId: cleanRoomId, userId: cleanUserId } },
-    update: { status: 'PENDING', seatIndex: null },
-    create: { roomId: cleanRoomId, userId: cleanUserId, status: 'PENDING' },
+    update: { status: 'PENDING', seatIndex: null, kind },
+    create: { roomId: cleanRoomId, userId: cleanUserId, status: 'PENDING', kind },
   });
 
   return {
@@ -217,6 +227,7 @@ export async function listRoomGuests(
       avatarUrl: u?.avatarUrl ?? null,
       level: u?.level ?? 0,
       status: r.status,
+      kind: r.kind ?? 'MULTI',
       seatIndex: r.seatIndex,
     };
   });
@@ -243,6 +254,14 @@ export async function approveRoomGuest(
     throw new ForbiddenError('Only the host can accept call requests');
   }
   if (room.status !== 'LIVE') throw new BadRequestError('Live room has ended');
+  if (room.privateCallUserId && room.privateCallUserId !== cleanTargetId) {
+    throw new BadRequestError('End the private call before accepting someone else');
+  }
+
+  const request = await prisma.multiGuestRequest.findUnique({
+    where: { roomId_userId: { roomId: cleanRoomId, userId: cleanTargetId } },
+  });
+  const isSingle = request?.kind === 'SINGLE';
 
   const approved = await prisma.multiGuestRequest.findMany({
     where: { roomId: cleanRoomId, status: 'APPROVED' },
@@ -250,51 +269,65 @@ export async function approveRoomGuest(
   });
 
   const alreadyApproved = approved.some((g) => g.userId === cleanTargetId);
-  if (!alreadyApproved && approved.length >= 4) {
+  if (!isSingle && !alreadyApproved && approved.length >= 4) {
     throw new BadRequestError('Maximum 4 callers can be added in Live Now');
   }
 
-  if (!alreadyApproved) {
-    const usedSeats = new Set(
-      approved.map((g) => g.seatIndex).filter((s): s is number => s !== null),
+  if (alreadyApproved) return listRoomGuests(prisma, cleanRoomId);
+
+  const usedSeats = new Set(
+    approved.map((g) => g.seatIndex).filter((s): s is number => s !== null),
+  );
+  const freeSeat = isSingle ? 0 : ([0, 1, 2, 3].find((s) => !usedSeats.has(s)) ?? approved.length);
+
+  await prisma.multiGuestRequest.upsert({
+    where: { roomId_userId: { roomId: cleanRoomId, userId: cleanTargetId } },
+    update: { status: 'APPROVED', seatIndex: freeSeat, paidUntil: null },
+    create: {
+      roomId: cleanRoomId,
+      userId: cleanTargetId,
+      status: 'APPROVED',
+      kind: 'MULTI',
+      seatIndex: freeSeat,
+      paidUntil: null,
+    },
+  });
+
+  // The first minute is paid when the host accepts.
+  const charge = await chargeGuestMinute(prisma, cleanRoomId, cleanTargetId);
+  if (charge.status === 'insufficient') {
+    await prisma.multiGuestRequest.deleteMany({
+      where: { roomId: cleanRoomId, userId: cleanTargetId },
+    });
+    throw new BadRequestError(
+      'This user does not have enough diamonds to join',
+      ErrorCodes.INSUFFICIENT_BALANCE,
+      { required: charge.ratePerMinute, balance: charge.balance, userId: cleanTargetId },
     );
-    const freeSeat = [0, 1, 2, 3].find((s) => !usedSeats.has(s)) ?? approved.length;
-
-    await prisma.multiGuestRequest.upsert({
-      where: { roomId_userId: { roomId: cleanRoomId, userId: cleanTargetId } },
-      update: { status: 'APPROVED', seatIndex: freeSeat, paidUntil: null },
-      create: {
-        roomId: cleanRoomId,
-        userId: cleanTargetId,
-        status: 'APPROVED',
-        seatIndex: freeSeat,
-        paidUntil: null,
-      },
-    });
-
-    // The first minute is paid when the host accepts.
-    const charge = await chargeGuestMinute(prisma, cleanRoomId, cleanTargetId);
-    if (charge.status === 'insufficient') {
-      await prisma.multiGuestRequest.deleteMany({
-        where: { roomId: cleanRoomId, userId: cleanTargetId },
-      });
-      throw new BadRequestError(
-        'This user does not have enough diamonds to join',
-        ErrorCodes.INSUFFICIENT_BALANCE,
-        { required: charge.ratePerMinute, balance: charge.balance, userId: cleanTargetId },
-      );
-    }
-
-    // A caller the host accepts goes on camera, so they become a host too
-    // (same rule as starting Live Now or Party).
-    await prisma.user.updateMany({
-      where: { id: cleanTargetId, role: 'USER' },
-      data: { role: 'HOST' },
-    });
-    return { ...(await listRoomGuests(prisma, cleanRoomId)), charge };
   }
 
-  return listRoomGuests(prisma, cleanRoomId);
+  if (isSingle) {
+    // Private call: only the host and this caller stay on camera.
+    await prisma.multiGuestRequest.deleteMany({
+      where: { roomId: cleanRoomId, userId: { not: cleanTargetId } },
+    });
+    await prisma.liveRoom.update({
+      where: { id: cleanRoomId },
+      data: { privateCallUserId: cleanTargetId },
+    });
+  }
+
+  // A caller the host accepts goes on camera, so they become a host too
+  // (same rule as starting Live Now or Party).
+  await prisma.user.updateMany({
+    where: { id: cleanTargetId, role: 'USER' },
+    data: { role: 'HOST' },
+  });
+  return {
+    ...(await listRoomGuests(prisma, cleanRoomId)),
+    charge,
+    ...(isSingle ? { privateCall: { active: true, userId: cleanTargetId } } : {}),
+  };
 }
 
 export async function rejectRoomGuest(
@@ -339,6 +372,17 @@ export async function removeRoomGuest(
   await prisma.multiGuestRequest.deleteMany({
     where: { roomId: cleanRoomId, userId: cleanTargetId },
   });
+
+  if (room.privateCallUserId === cleanTargetId) {
+    await prisma.liveRoom.update({
+      where: { id: cleanRoomId },
+      data: { privateCallUserId: null },
+    });
+    return {
+      ...(await listRoomGuests(prisma, cleanRoomId)),
+      privateCall: { active: false, userId: cleanTargetId },
+    };
+  }
 
   return listRoomGuests(prisma, cleanRoomId);
 }
