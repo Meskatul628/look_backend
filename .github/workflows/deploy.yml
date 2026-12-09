@@ -1,0 +1,67 @@
+name: Deploy Backend
+
+# main-এ push হলে সার্ভারে SSH করে backend আপডেট ও restart করে।
+# GitHub → Settings → Secrets and variables → Actions-এ এই secret গুলো লাগবে:
+#   SERVER_HOST     সার্ভারের IP (যেমন 187.124.151.226)
+#   SERVER_USER     SSH user (যেমন root)
+#   SERVER_SSH_KEY  সার্ভারে ঢোকার private key  (অথবা SERVER_PASSWORD)
+#   SERVER_APP_DIR  সার্ভারে look_backend repo যে ফোল্ডারে আছে
+# ঐচ্ছিক: DEPLOY_COMMAND  নিজের deploy কমান্ড দিলে নিচের auto-detect বাদ যাবে
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-backend
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Deploy over SSH
+        uses: appleboy/ssh-action@v1.2.0
+        env:
+          APP_DIR: ${{ secrets.SERVER_APP_DIR }}
+          DEPLOY_COMMAND: ${{ secrets.DEPLOY_COMMAND }}
+        with:
+          host: ${{ secrets.SERVER_HOST }}
+          username: ${{ secrets.SERVER_USER }}
+          key: ${{ secrets.SERVER_SSH_KEY }}
+          password: ${{ secrets.SERVER_PASSWORD }}
+          envs: APP_DIR,DEPLOY_COMMAND
+          command_timeout: 15m
+          script: |
+            set -e
+            cd "$APP_DIR"
+            echo "==> Pulling latest main"
+            git fetch origin main
+            git reset --hard origin/main
+            git log --oneline -1
+
+            if [ -n "$DEPLOY_COMMAND" ]; then
+              echo "==> Running custom DEPLOY_COMMAND"
+              bash -lc "$DEPLOY_COMMAND"
+            elif [ -f docker-compose.yml ] || [ -f compose.yml ]; then
+              echo "==> docker compose (repo folder)"
+              docker compose up -d --build
+            elif [ -f ../docker-compose.yml ] && grep -q "backend:" ../docker-compose.yml; then
+              echo "==> docker compose (parent folder, backend service)"
+              cd .. && docker compose up -d --build backend
+            elif command -v pm2 >/dev/null 2>&1; then
+              echo "==> npm build + pm2 reload"
+              npm ci
+              npx prisma generate
+              npm run build
+              pm2 reload all --update-env
+            else
+              echo "No docker compose or pm2 found. Set DEPLOY_COMMAND secret." >&2
+              exit 1
+            fi
+
+            echo "==> Health check"
+            sleep 10
+            curl -fsS http://127.0.0.1:4000/health && echo "" && echo "Deploy OK"
