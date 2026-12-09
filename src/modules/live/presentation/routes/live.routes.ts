@@ -60,6 +60,11 @@ export function createLiveRoutes(controller: LiveController): Router {
     asyncHandler(controller.cancelMultiGuest),
   );
   router.get(
+    '/rooms/:roomId/comments',
+    validateRequest({ params: roomParams }),
+    asyncHandler(controller.listComments),
+  );
+  router.get(
     '/rooms/:roomId/guests',
     validateRequest({ params: roomParams }),
     asyncHandler(controller.listGuests),

@@ -241,6 +241,7 @@ export function createContainer(overrides: ContainerOverrides = {}): AppContaine
     leaveRoom: (userId, roomId) => liveService.leaveRoom(userId, roomId),
     incrementHearts: (roomId, count) => liveService.incrementHearts(roomId, count),
     getSenderSummary: (userId) => liveService.getSenderSummary(userId),
+    addComment: (userId, roomId, message) => liveService.addComment(userId, roomId, message),
   };
 
   const supportEmailSender = isSupportEmailSender(baseOtpSender) ? baseOtpSender : undefined;

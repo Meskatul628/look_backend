@@ -13,10 +13,29 @@ export interface SocketLiveHandlers {
   getSenderSummary: (userId: string) => Promise<{
     userId: string;
     userName: string;
+    userAvatar?: string | null;
     userLevel: number;
     isVip: boolean;
   }>;
+  /** Saves a comment (with sender name/avatar) and returns it. */
+  addComment?: (
+    userId: string,
+    roomId: string,
+    message: string,
+  ) => Promise<{
+    id: string;
+    userId: string;
+    userName: string;
+    userAvatar: string | null;
+    userLevel: number;
+    isVip: boolean;
+    message: string;
+    createdAt: string;
+  }>;
 }
+
+/** Minimum time between two comments from the same connection. */
+export const LIVE_COMMENT_MIN_INTERVAL_MS = 700;
 
 type AckCallback = (res: { ok: boolean; data?: unknown; error?: string }) => void;
 
@@ -27,6 +46,7 @@ export function registerLiveSocketHandlers(
   joinedLiveRooms: Set<string>,
   liveHandlers?: SocketLiveHandlers,
 ): void {
+  let lastCommentAt = 0;
   socket.on(SocketEvents.LIVE_JOIN, async (payload: unknown, ack?: AckCallback) => {
     try {
       const parsed = socketLiveJoinSchema.safeParse(payload);
@@ -94,20 +114,38 @@ export function registerLiveSocketHandlers(
         return;
       }
 
-      const { roomId, message } = parsed.data;
-      const sender = liveHandlers
-        ? await liveHandlers.getSenderSummary(userId)
-        : { userId, userName: 'Viewer', userLevel: 0, isVip: false };
+      const { roomId, message, clientId } = parsed.data;
+      if (!joinedLiveRooms.has(roomId)) {
+        ack?.({ ok: false, error: 'Join the live before commenting' });
+        return;
+      }
+      const now = Date.now();
+      if (now - lastCommentAt < LIVE_COMMENT_MIN_INTERVAL_MS) {
+        ack?.({ ok: false, error: 'You are commenting too fast' });
+        return;
+      }
+      lastCommentAt = now;
 
-      const commentPayload = {
-        roomId,
-        userId: sender.userId,
-        userName: sender.userName,
-        userLevel: sender.userLevel,
-        isVip: sender.isVip,
-        message,
-        createdAt: new Date().toISOString(),
-      };
+      let commentPayload: Record<string, unknown>;
+      if (liveHandlers?.addComment) {
+        const saved = await liveHandlers.addComment(userId, roomId, message);
+        commentPayload = { ...saved, roomId, clientId };
+      } else {
+        const sender = liveHandlers
+          ? await liveHandlers.getSenderSummary(userId)
+          : { userId, userName: 'Viewer', userLevel: 0, isVip: false, userAvatar: null };
+        commentPayload = {
+          roomId,
+          userId: sender.userId,
+          userName: sender.userName,
+          userAvatar: sender.userAvatar ?? null,
+          userLevel: sender.userLevel,
+          isVip: sender.isVip,
+          message,
+          clientId,
+          createdAt: new Date().toISOString(),
+        };
+      }
 
       io.to(`live:${roomId}`).emit(SocketEvents.LIVE_COMMENT_BROADCAST, commentPayload);
       ack?.({ ok: true, data: commentPayload });

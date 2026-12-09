@@ -337,3 +337,85 @@ describe('GET /live/config', () => {
     expect(res.body.data).toMatchObject({ provider: 'mock', appId: '', maxGuests: 4 });
   });
 });
+
+describe('Live comments over Socket.IO', () => {
+  async function setup(addComment?: ReturnType<typeof vi.fn>) {
+    const { EventEmitter } = await import('node:events');
+    const { registerLiveSocketHandlers } = await import('@core/socket/socket-live.handlers');
+    const socket = new EventEmitter() as EventEmitter & {
+      join: (r: string) => Promise<void>;
+      leave: (r: string) => Promise<void>;
+    };
+    socket.join = vi.fn().mockResolvedValue(undefined);
+    socket.leave = vi.fn().mockResolvedValue(undefined);
+    const roomEmit = vi.fn();
+    const io = { to: vi.fn().mockReturnValue({ emit: roomEmit }) };
+    const handlers = {
+      joinRoom: vi.fn().mockResolvedValue({ viewerCount: 2 }),
+      leaveRoom: vi.fn().mockResolvedValue({ viewerCount: 1 }),
+      incrementHearts: vi.fn().mockResolvedValue({ totalHearts: 1 }),
+      getSenderSummary: vi.fn().mockResolvedValue({
+        userId: viewerId,
+        userName: 'Riya',
+        userAvatar: null,
+        userLevel: 3,
+        isVip: false,
+      }),
+      addComment,
+    };
+    registerLiveSocketHandlers(io as never, socket as never, viewerId, new Set<string>(), handlers);
+    const send = (event: string, payload: unknown) =>
+      new Promise<{ ok: boolean; data?: Record<string, unknown>; error?: string }>((resolve) =>
+        socket.emit(event, payload, resolve),
+      );
+    return { send, roomEmit };
+  }
+
+  it('only lets people inside the live comment', async () => {
+    const { send, roomEmit } = await setup();
+    const res = await send(SocketEvents.LIVE_COMMENT, { roomId, message: 'hi' });
+    expect(res.ok).toBe(false);
+    expect(roomEmit).not.toHaveBeenCalled();
+  });
+
+  it('saves the comment with name + avatar and echoes the clientId', async () => {
+    const addComment = vi.fn().mockResolvedValue({
+      id: 'c1',
+      userId: viewerId,
+      userName: 'Riya',
+      userAvatar: '/uploads/riya.jpg',
+      userLevel: 3,
+      isVip: false,
+      message: 'Wow',
+      createdAt: new Date().toISOString(),
+    });
+    const { send, roomEmit } = await setup(addComment);
+    await send(SocketEvents.LIVE_JOIN, { roomId });
+    const res = await send(SocketEvents.LIVE_COMMENT, {
+      roomId,
+      message: 'Wow',
+      clientId: 'local-1',
+    });
+
+    expect(res.ok).toBe(true);
+    expect(addComment).toHaveBeenCalledWith(viewerId, roomId, 'Wow');
+    expect(roomEmit).toHaveBeenCalledWith(
+      SocketEvents.LIVE_COMMENT_BROADCAST,
+      expect.objectContaining({
+        id: 'c1',
+        roomId,
+        userAvatar: '/uploads/riya.jpg',
+        clientId: 'local-1',
+      }),
+    );
+  });
+
+  it('slows down comment spam', async () => {
+    const { send } = await setup();
+    await send(SocketEvents.LIVE_JOIN, { roomId });
+    const first = await send(SocketEvents.LIVE_COMMENT, { roomId, message: 'one' });
+    const second = await send(SocketEvents.LIVE_COMMENT, { roomId, message: 'two' });
+    expect(first.ok).toBe(true);
+    expect(second.ok).toBe(false);
+  });
+});

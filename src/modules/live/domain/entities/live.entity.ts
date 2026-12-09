@@ -53,6 +53,19 @@ export interface LiveJoinResult {
 export interface LiveSenderSummary {
   userId: string;
   userName: string;
+  userAvatar?: string | null;
   userLevel: number;
   isVip: boolean;
+}
+
+export interface LiveCommentEntity {
+  id: string;
+  roomId: string;
+  userId: string;
+  userName: string;
+  userAvatar: string | null;
+  userLevel: number;
+  isVip: boolean;
+  message: string;
+  createdAt: string;
 }

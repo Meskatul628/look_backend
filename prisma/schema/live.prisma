@@ -56,3 +56,18 @@ model MultiGuestRequest {
   @@unique([roomId, userId])
   @@index([status, paidUntil])
 }
+
+/// Chat messages in a live room (shown to the host and every viewer).
+model LiveComment {
+  id         String   @id @default(auto()) @map("_id") @db.ObjectId
+  roomId     String   @db.ObjectId
+  userId     String   @db.ObjectId
+  userName   String
+  userAvatar String?
+  userLevel  Int      @default(0)
+  isVip      Boolean  @default(false)
+  message    String
+  createdAt  DateTime @default(now())
+
+  @@index([roomId, createdAt])
+}
