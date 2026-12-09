@@ -1,0 +1,112 @@
+import { describe, expect, it, vi } from 'vitest';
+import { MockLiveTokenProvider } from '@core/providers/mock-token.provider';
+import { SocketEvents } from '@core/socket/socket-events';
+import {
+  LiveGuestEntity,
+  LiveGuestsState,
+  LiveRoomEntity,
+} from '@modules/live/domain/entities/live.entity';
+import { ILiveRepository } from '@modules/live/domain/repositories/live.repository';
+import { LiveService } from '@modules/live/domain/services/live.service';
+
+const hostId = '6b0bc4a172aae9e26c3700e1';
+const guestId = '6b0bc4a172aae9e26c3700e2';
+const viewerId = '6b0bc4a172aae9e26c3700e3';
+const roomId = '6b0bc4a172aae9e26c3700f1';
+
+const room: LiveRoomEntity = {
+  id: roomId,
+  hostId,
+  channelName: 'tuki_live_test',
+  title: 'Test',
+  mode: 'live',
+  status: 'LIVE',
+  countryFlag: '🇧🇩',
+  coinsPerMinute: 60,
+  viewerCount: 3,
+  heartCount: 0,
+  isPkActive: false,
+};
+
+function guest(userId: string, status: 'PENDING' | 'APPROVED'): LiveGuestEntity {
+  return {
+    requestId: `req-${userId}`,
+    roomId,
+    userId,
+    agoraUid: 1,
+    name: 'Guest',
+    avatarUrl: null,
+    level: 1,
+    status,
+    seatIndex: status === 'APPROVED' ? 0 : null,
+  };
+}
+
+function makeService(state: LiveGuestsState) {
+  const removeMultiGuest = vi.fn().mockResolvedValue({ requests: [], activeGuests: [] });
+  const repo = {
+    getRoomById: vi.fn().mockResolvedValue(room),
+    listGuests: vi.fn().mockResolvedValue(state),
+    leaveRoom: vi.fn().mockResolvedValue({ left: true, viewerCount: 2 }),
+    removeMultiGuest,
+  } as unknown as ILiveRepository;
+  const emitToRoom = vi.fn();
+  const publisher = {
+    emitToUser: vi.fn(),
+    emitToUsers: vi.fn(),
+    broadcast: vi.fn(),
+    emitToRoom,
+  };
+  const service = new LiveService(repo, new MockLiveTokenProvider(), publisher);
+  return { service, removeMultiGuest, emitToRoom };
+}
+
+describe('Live Now guest seats', () => {
+  it('issues a publisher token to the host and to approved guests only', async () => {
+    const { service } = makeService({
+      requests: [guest(viewerId, 'PENDING')],
+      activeGuests: [guest(guestId, 'APPROVED')],
+    });
+
+    await expect(service.getToken(roomId, 'publisher', hostId)).resolves.toMatchObject({
+      channelName: room.channelName,
+    });
+    await expect(service.getToken(roomId, 'publisher', guestId)).resolves.toMatchObject({
+      channelName: room.channelName,
+    });
+    await expect(service.getToken(roomId, 'publisher', viewerId)).rejects.toMatchObject({
+      statusCode: 403,
+    });
+    // Anyone may still watch.
+    await expect(service.getToken(roomId, 'subscriber', viewerId)).resolves.toMatchObject({
+      channelName: room.channelName,
+    });
+  });
+
+  it('frees the seat of a guest who leaves the room and tells the room', async () => {
+    const { service, removeMultiGuest, emitToRoom } = makeService({
+      requests: [],
+      activeGuests: [guest(guestId, 'APPROVED')],
+    });
+
+    await service.leaveRoom(guestId, roomId);
+
+    expect(removeMultiGuest).toHaveBeenCalledWith(guestId, roomId, guestId);
+    expect(emitToRoom).toHaveBeenCalledWith(
+      `live:${roomId}`,
+      SocketEvents.LIVE_MULTI_GUEST_UPDATE,
+      expect.objectContaining({ userId: guestId, action: 'left' }),
+    );
+  });
+
+  it('does not touch seats when a plain viewer leaves', async () => {
+    const { service, removeMultiGuest } = makeService({
+      requests: [],
+      activeGuests: [guest(guestId, 'APPROVED')],
+    });
+
+    await service.leaveRoom(viewerId, roomId);
+
+    expect(removeMultiGuest).not.toHaveBeenCalled();
+  });
+});
