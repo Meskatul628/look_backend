@@ -1,9 +1,24 @@
 import { Request, Response } from 'express';
+import { env } from '@core/config/env';
 import { sendSuccess } from '@core/utils/api-response';
 import { LiveService } from '../../domain/services/live.service';
 
 export class LiveController {
   constructor(private readonly liveService: LiveService) {}
+
+  /**
+   * Public Agora settings the app needs before a room exists (camera preview
+   * with beauty/filters before going live). The App ID is not a secret; the
+   * certificate never leaves the server.
+   */
+  getConfig = async (_req: Request, res: Response): Promise<void> => {
+    const isAgora = env.LIVE_PROVIDER === 'agora';
+    sendSuccess(res, {
+      provider: env.LIVE_PROVIDER,
+      appId: isAgora ? env.AGORA_APP_ID : '',
+      maxGuests: 4,
+    });
+  };
 
   listRooms = async (req: Request, res: Response): Promise<void> => {
     const rawMode = req.query.mode ? String(req.query.mode) : undefined;

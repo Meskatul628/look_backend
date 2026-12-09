@@ -12,6 +12,8 @@ export function createLiveRoutes(controller: LiveController): Router {
 
   const roomParams = objectIdParamSchema('roomId');
 
+  router.get('/config', asyncHandler(controller.getConfig));
+
   router.get(
     '/rooms',
     validateRequest({ query: paginationQuerySchema }),
