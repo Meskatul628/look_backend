@@ -176,6 +176,8 @@ export async function findDueGuestSeats(
   const rows = await prisma.multiGuestRequest.findMany({
     where: {
       status: 'APPROVED',
+      // Only private calls are billed per minute.
+      kind: 'SINGLE',
       OR: [{ paidUntil: null }, { paidUntil: { isSet: false } }, { paidUntil: { lte: now } }],
     },
     select: { roomId: true, userId: true },

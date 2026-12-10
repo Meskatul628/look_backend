@@ -160,13 +160,14 @@ export async function requestRoomMultiGuest(
   if (room.privateCallUserId) {
     throw new BadRequestError('The host is in a private call right now');
   }
-  const rate = Math.max(0, room.coinsPerMinute);
+  // Only a private call is paid; joining Live Now as a guest is free.
+  const rate = kind === 'SINGLE' ? Math.max(0, room.coinsPerMinute) : 0;
   if (rate > 0) {
     const wallet = await prisma.wallet.findUnique({ where: { userId: cleanUserId } });
     const balance = wallet?.diamonds ?? 0;
     if (balance < rate) {
       throw new BadRequestError(
-        `You need at least ${rate} diamonds to join this live`,
+        `You need at least ${rate} diamonds for a private call`,
         ErrorCodes.INSUFFICIENT_BALANCE,
         { required: rate, balance },
       );
@@ -293,9 +294,10 @@ export async function approveRoomGuest(
     },
   });
 
-  // The first minute is paid when the host accepts.
-  const charge = await chargeGuestMinute(prisma, cleanRoomId, cleanTargetId);
-  if (charge.status === 'insufficient') {
+  // A private call pays its first minute when the host accepts. Live Now
+  // guests (multi call) are free: nobody earns from them.
+  const charge = isSingle ? await chargeGuestMinute(prisma, cleanRoomId, cleanTargetId) : undefined;
+  if (charge?.status === 'insufficient') {
     await prisma.multiGuestRequest.deleteMany({
       where: { roomId: cleanRoomId, userId: cleanTargetId },
     });
@@ -325,7 +327,7 @@ export async function approveRoomGuest(
   });
   return {
     ...(await listRoomGuests(prisma, cleanRoomId)),
-    charge,
+    ...(charge ? { charge } : {}),
     ...(isSingle ? { privateCall: { active: true, userId: cleanTargetId } } : {}),
   };
 }

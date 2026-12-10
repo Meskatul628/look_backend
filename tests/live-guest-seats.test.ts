@@ -208,12 +208,60 @@ function billingPrisma(opts: { rate: number; guestDiamonds: number; kind?: strin
 }
 
 describe('Accepting a Live Now caller', () => {
-  it('charges the first minute, pays the host and promotes the caller to HOST', async () => {
+  it('lets Live Now guests join for free and promotes them to HOST', async () => {
+    const { approveRoomGuest } =
+      await import('@modules/live/data/repositories/prisma-live-interactions.helper');
+    const { prisma, state, userUpdateMany, txCreateMany } = billingPrisma({
+      rate: 60,
+      guestDiamonds: 0,
+    });
+
+    const res = await approveRoomGuest(
+      prisma as unknown as Parameters<typeof approveRoomGuest>[0],
+      hostId,
+      roomId,
+      guestId,
+    );
+
+    expect(state.guestDiamonds).toBe(0);
+    expect(state.hostBeans).toBe(0);
+    expect(txCreateMany).not.toHaveBeenCalled();
+    expect('charge' in res).toBe(false);
+    expect(userUpdateMany).toHaveBeenCalledWith({
+      where: { id: guestId, role: 'USER' },
+      data: { role: 'HOST' },
+    });
+  });
+
+  it('lets anyone ask to join Live Now without diamonds', async () => {
+    const { requestRoomMultiGuest } =
+      await import('@modules/live/data/repositories/prisma-live-interactions.helper');
+    const { prisma } = billingPrisma({ rate: 60, guestDiamonds: 0 });
+    await expect(
+      requestRoomMultiGuest(
+        prisma as unknown as Parameters<typeof requestRoomMultiGuest>[0],
+        guestId,
+        roomId,
+        'MULTI',
+      ),
+    ).resolves.toBeDefined();
+    await expect(
+      requestRoomMultiGuest(
+        prisma as unknown as Parameters<typeof requestRoomMultiGuest>[0],
+        guestId,
+        roomId,
+        'SINGLE',
+      ),
+    ).rejects.toMatchObject({ code: 'INSUFFICIENT_BALANCE' });
+  });
+
+  it('charges a private call its first minute and pays the host', async () => {
     const { approveRoomGuest } =
       await import('@modules/live/data/repositories/prisma-live-interactions.helper');
     const { prisma, state, userUpdateMany, txCreateMany } = billingPrisma({
       rate: 60,
       guestDiamonds: 100,
+      kind: 'SINGLE',
     });
 
     const res = await approveRoomGuest(
@@ -241,7 +289,11 @@ describe('Accepting a Live Now caller', () => {
   it('refuses a caller who cannot pay the first minute', async () => {
     const { approveRoomGuest } =
       await import('@modules/live/data/repositories/prisma-live-interactions.helper');
-    const { prisma, state, deleteMany } = billingPrisma({ rate: 60, guestDiamonds: 30 });
+    const { prisma, state, deleteMany } = billingPrisma({
+      rate: 60,
+      guestDiamonds: 30,
+      kind: 'SINGLE',
+    });
 
     await expect(
       approveRoomGuest(
