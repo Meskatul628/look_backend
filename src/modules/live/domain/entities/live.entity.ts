@@ -75,4 +75,8 @@ export interface LiveCommentEntity {
   isVip: boolean;
   message: string;
   createdAt: string;
+  /** Sent during a private call; never shown to anyone else. */
+  isPrivate?: boolean;
+  /** Private comments go only to these users (host and caller). */
+  visibleTo?: string[];
 }

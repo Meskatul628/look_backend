@@ -324,6 +324,16 @@ export class PrismaLiveRepository implements ILiveRepository {
     message: string,
   ): Promise<LiveCommentEntity> {
     const cleanRoomId = assertLiveObjectId(roomId, 'roomId');
+    const room = await this.prisma.liveRoom.findUnique({
+      where: { id: cleanRoomId },
+      select: { hostId: true, privateCallUserId: true },
+    });
+    // During a private call the chat belongs to the host and the caller only.
+    const privateCaller = room?.privateCallUserId ?? null;
+    const visibleTo = privateCaller && room ? [room.hostId, privateCaller] : null;
+    if (visibleTo && !visibleTo.includes(sender.userId)) {
+      throw new ForbiddenError('The host is in a private call right now');
+    }
     const row = await this.prisma.liveComment.create({
       data: {
         roomId: cleanRoomId,
@@ -333,16 +343,22 @@ export class PrismaLiveRepository implements ILiveRepository {
         userLevel: sender.userLevel,
         isVip: sender.isVip,
         message,
+        isPrivate: !!visibleTo,
       },
     });
-    return mapLiveComment(row);
+    const comment = mapLiveComment(row);
+    return visibleTo ? { ...comment, isPrivate: true, visibleTo } : comment;
   }
 
   async listComments(roomId: string, limit = 30): Promise<LiveCommentEntity[]> {
     const cleanRoomId = assertLiveObjectId(roomId, 'roomId');
     const take = Math.min(Math.max(limit, 1), 100);
     const rows = await this.prisma.liveComment.findMany({
-      where: { roomId: cleanRoomId },
+      // Private-call chat never appears in the public history.
+      where: {
+        roomId: cleanRoomId,
+        OR: [{ isPrivate: false }, { isPrivate: null }, { isPrivate: { isSet: false } }],
+      },
       orderBy: { createdAt: 'desc' },
       take,
     });
