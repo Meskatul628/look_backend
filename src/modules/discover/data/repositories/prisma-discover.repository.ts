@@ -176,6 +176,80 @@ export class PrismaDiscoverRepository implements IDiscoverRepository {
       });
     }
 
+    // Live Now guests are on camera too: each gets a card that opens the
+    // same live, so people can find a friend who joined someone's live.
+    const seen = new Set(combined.map((h) => h.hostId));
+    const roomById = new Map(rooms.map((r) => [r.id, r]));
+    const guestRows =
+      rooms.length > 0
+        ? await this.prisma.multiGuestRequest.findMany({
+            where: { roomId: { in: rooms.map((r) => r.id) }, status: 'APPROVED' },
+            select: { roomId: true, userId: true },
+          })
+        : [];
+    const guestIds = guestRows
+      .map((g) => g.userId)
+      .filter(
+        (id) =>
+          !seen.has(id) &&
+          !excludedIds.has(id) &&
+          (input.tab !== 'following' || followingSet.has(id)),
+      );
+    if (guestIds.length > 0) {
+      const guestUsers = await this.prisma.user.findMany({
+        where: {
+          id: { in: Array.from(new Set(guestIds)) },
+          OR: [{ isBanned: false }, { isBanned: null }, { isBanned: { isSet: false } }],
+        },
+        select: {
+          id: true,
+          displayId: true,
+          name: true,
+          avatarUrl: true,
+          country: true,
+          countryFlag: true,
+          level: true,
+          callCoinsPerMinute: true,
+        },
+      });
+      const guestMap = new Map(guestUsers.map((u) => [u.id, u]));
+      for (const g of guestRows) {
+        const user = guestMap.get(g.userId);
+        const room = roomById.get(g.roomId);
+        if (!user || !room || seen.has(user.id)) continue;
+        if (
+          !this.matchesFilters(
+            {
+              name: user.name,
+              displayId: user.displayId,
+              country: user.country,
+              flag: user.countryFlag,
+              title: room.title,
+            },
+            input.region,
+            input.search,
+          )
+        ) {
+          continue;
+        }
+        seen.add(user.id);
+        combined.push({
+          roomId: room.id,
+          hostId: user.id,
+          displayId: user.displayId,
+          name: user.name,
+          flag: user.countryFlag,
+          coinsPerMinute: user.callCoinsPerMinute,
+          level: user.level,
+          live: true,
+          mode: room.mode,
+          isPkActive: room.isPkActive,
+          viewerCount: room.viewerCount,
+          image: user.avatarUrl,
+        });
+      }
+    }
+
     // Home lists only hosts who are live right now (idle hosts are not shown).
     const start = (safePage - 1) * safeLimit;
     const total = combined.length;

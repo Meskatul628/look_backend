@@ -3,6 +3,7 @@ import {
   LiveGuestsState,
   LiveRoomEntity,
   LiveSenderSummary,
+  LiveViewerEntity,
 } from '../entities/live.entity';
 import type { GuestChargeResult } from '../../data/repositories/prisma-live-billing.helper';
 
@@ -68,4 +69,6 @@ export interface ILiveRepository {
   listComments?(roomId: string, limit?: number): Promise<LiveCommentEntity[]>;
   /** Every room that is LIVE right now, with its host (for the sweeper). */
   listLiveRoomHosts?(): Promise<{ roomId: string; hostId: string }[]>;
+  /** People watching a live now. */
+  listViewers?(roomId: string, limit?: number): Promise<LiveViewerEntity[]>;
 }

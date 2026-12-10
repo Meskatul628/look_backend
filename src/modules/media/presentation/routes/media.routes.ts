@@ -9,7 +9,11 @@ import {
   paginationQuerySchema,
 } from '@core/validators/common.validator';
 import { MediaController } from '../controllers/media.controller';
-import { createCommentSchema, createPostSchema, updatePostSchema } from '../validators/media.validator';
+import {
+  createCommentSchema,
+  createPostSchema,
+  updatePostSchema,
+} from '../validators/media.validator';
 
 export function createMediaRoutes(controller: MediaController): Router {
   const router = Router();

@@ -18,7 +18,6 @@ export const verifyPhoneOtpSchema = z.object({
 });
 
 export const resendPhoneOtpSchema = z.object({
-
   phone: z.string().trim().min(8),
 });
 

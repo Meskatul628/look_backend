@@ -294,9 +294,7 @@ export class PrismaMediaRepository implements IMediaRepository {
     const keptMedia = keepSet
       ? existingMedia.filter((item) => keepSet.has(item.url))
       : existingMedia;
-    const removedMedia = keepSet
-      ? existingMedia.filter((item) => !keepSet.has(item.url))
-      : [];
+    const removedMedia = keepSet ? existingMedia.filter((item) => !keepSet.has(item.url)) : [];
 
     const newlyStored: MediaAttachmentItem[] = [];
     if (uploadedFiles && uploadedFiles.length > 0) {

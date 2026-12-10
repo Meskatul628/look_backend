@@ -1,10 +1,7 @@
 import { PrismaClient } from '@prisma/client';
 import { NotFoundError } from '@core/errors/app-error';
 import { IRealtimePublisher } from '@core/interfaces/realtime-publisher';
-import {
-  computeLevelStageProgress,
-  loadLevelRules,
-} from '@core/utils/level-progress';
+import { computeLevelStageProgress, loadLevelRules } from '@core/utils/level-progress';
 import {
   CreateTopUpOrderInput,
   CreateWithdrawInput,

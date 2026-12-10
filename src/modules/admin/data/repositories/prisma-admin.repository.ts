@@ -71,10 +71,7 @@ import {
   UpdateAdminWithdrawConfigInput,
 } from '../../domain/entities/admin-withdraw.entity';
 import { IAdminRepository } from '../../domain/repositories/admin.repository';
-import {
-  listAdminReports,
-  updateAdminReportStatus,
-} from './prisma-admin-reports.helper';
+import { listAdminReports, updateAdminReportStatus } from './prisma-admin-reports.helper';
 
 const OBJECT_ID_REGEX = /^[a-fA-F0-9]{24}$/;
 
@@ -660,17 +657,11 @@ export class PrismaAdminRepository implements IAdminRepository {
     return this.mergeWithdrawWithUser(updated, user ?? undefined);
   }
 
-  async payWithdraw(
-    withdrawId: string,
-    adminNote?: string,
-  ): Promise<AdminWithdrawRequestEntity> {
+  async payWithdraw(withdrawId: string, adminNote?: string): Promise<AdminWithdrawRequestEntity> {
     this.assertObjectId(withdrawId, 'withdrawId');
     const existing = await this.prisma.withdrawRequest.findUnique({ where: { id: withdrawId } });
     if (!existing) throw new NotFoundError('Withdraw request not found');
-    if (
-      existing.status !== WithdrawStatus.pending &&
-      existing.status !== WithdrawStatus.approved
-    ) {
+    if (existing.status !== WithdrawStatus.pending && existing.status !== WithdrawStatus.approved) {
       throw new BadRequestError(`Cannot mark paid for status ${existing.status}`);
     }
 
@@ -782,9 +773,7 @@ export class PrismaAdminRepository implements IAdminRepository {
     };
   }
 
-  async listResellers(
-    filter: ListAdminResellersFilter = {},
-  ): Promise<ListAdminResellersResult> {
+  async listResellers(filter: ListAdminResellersFilter = {}): Promise<ListAdminResellersResult> {
     const safePage = Math.max(1, filter.page ?? 1);
     const safeLimit = Math.min(100, Math.max(1, filter.limit ?? 40));
     const trimmedSearch = filter.search?.trim();

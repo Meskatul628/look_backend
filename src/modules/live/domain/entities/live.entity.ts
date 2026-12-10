@@ -80,3 +80,13 @@ export interface LiveCommentEntity {
   /** Private comments go only to these users (host and caller). */
   visibleTo?: string[];
 }
+
+/** Someone watching a live. */
+export interface LiveViewerEntity {
+  userId: string;
+  displayId: string;
+  name: string;
+  avatarUrl: string | null;
+  level: number;
+  joinedAt: string;
+}

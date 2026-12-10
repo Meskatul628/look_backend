@@ -96,10 +96,7 @@ export async function listAdminReports(
           { reason: { contains: search, mode: 'insensitive' } },
           { details: { contains: search, mode: 'insensitive' } },
           ...(matchedUserIds.length > 0
-            ? [
-                { reporterId: { in: matchedUserIds } },
-                { reportedUserId: { in: matchedUserIds } },
-              ]
+            ? [{ reporterId: { in: matchedUserIds } }, { reportedUserId: { in: matchedUserIds } }]
             : []),
         ],
       }
@@ -126,9 +123,7 @@ export async function listAdminReports(
     }),
   ]);
 
-  const userIds = Array.from(
-    new Set(rows.flatMap((r) => [r.reporterId, r.reportedUserId])),
-  );
+  const userIds = Array.from(new Set(rows.flatMap((r) => [r.reporterId, r.reportedUserId])));
   const users =
     userIds.length > 0
       ? await prisma.user.findMany({

@@ -677,3 +677,48 @@ describe('Lives whose host disconnected', () => {
     expect(endRoom).not.toHaveBeenCalled();
   });
 });
+
+describe('Live viewers', () => {
+  it('counts each person once and never counts the host', async () => {
+    const { PrismaLiveRepository } =
+      await import('@modules/live/data/repositories/prisma-live.repository');
+    const viewers = new Set<string>();
+    const prisma = {
+      liveRoom: {
+        findUnique: vi.fn().mockResolvedValue({ id: roomId, hostId, status: 'LIVE' }),
+        update: vi.fn(async ({ data }) => ({
+          id: roomId,
+          hostId,
+          channelName: 'c',
+          title: 't',
+          mode: 'live',
+          status: 'LIVE',
+          countryFlag: '',
+          coinsPerMinute: 0,
+          heartCount: 0,
+          isPkActive: false,
+          activePkId: null,
+          startedAt: new Date(),
+          endedAt: null,
+          viewerCount: data.viewerCount,
+        })),
+      },
+      liveViewer: {
+        upsert: vi.fn(async ({ create }) => viewers.add(create.userId)),
+        deleteMany: vi.fn(async ({ where }) => viewers.delete(where.userId)),
+        count: vi.fn(async () => viewers.size),
+      },
+      user: { findUnique: vi.fn().mockResolvedValue({ id: hostId, name: 'H', avatarUrl: null }) },
+      userFollow: { findFirst: vi.fn().mockResolvedValue(null) },
+    } as unknown as ConstructorParameters<typeof PrismaLiveRepository>[0];
+    const repo = new PrismaLiveRepository(prisma);
+
+    await repo.joinRoom(viewerId, roomId);
+    const again = await repo.joinRoom(viewerId, roomId);
+    expect(again.viewerCount).toBe(1);
+    const host = await repo.joinRoom(hostId, roomId);
+    expect(host.viewerCount).toBe(1);
+    const left = await repo.leaveRoom(viewerId, roomId);
+    expect(left.viewerCount).toBe(0);
+  });
+});
