@@ -233,10 +233,46 @@ export async function listRoomGuests(
     };
   });
 
+  const activeGuests = mapped.filter((m) => m.status === 'APPROVED').slice(0, 4);
   return {
     requests: mapped.filter((m) => m.status === 'PENDING'),
-    activeGuests: mapped.filter((m) => m.status === 'APPROVED').slice(0, 4),
+    activeGuests,
+    beans: await liveBeansOnCamera(
+      prisma,
+      cleanRoomId,
+      activeGuests.map((g) => g.userId),
+    ),
   };
+}
+
+/**
+ * Beans the host and the guests got from gifts in this live, by user id
+ * (shown on their video tiles). Best effort: an error gives an empty map.
+ */
+export async function liveBeansOnCamera(
+  prisma: PrismaClient,
+  roomId: string,
+  guestIds: string[],
+): Promise<Record<string, number>> {
+  try {
+    const room = await prisma.liveRoom.findUnique({
+      where: { id: roomId },
+      select: { hostId: true },
+    });
+    const ids = [...new Set([...(room?.hostId ? [room.hostId] : []), ...guestIds])];
+    if (ids.length === 0) return {};
+    const rows = await prisma.giftTransaction.groupBy({
+      by: ['recipientId'],
+      where: { contextType: 'LIVE_ROOM', contextId: roomId, recipientId: { in: ids } },
+      _sum: { beansEarned: true },
+    });
+    const out: Record<string, number> = {};
+    for (const id of ids) out[id] = 0;
+    for (const r of rows) out[r.recipientId] = r._sum.beansEarned ?? 0;
+    return out;
+  } catch {
+    return {};
+  }
 }
 
 export async function approveRoomGuest(

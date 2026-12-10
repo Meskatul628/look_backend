@@ -49,6 +49,8 @@ export interface LiveGuestsState {
   activeGuests: LiveGuestEntity[];
   /** Set when this change started or ended a private call. */
   privateCall?: { active: boolean; userId: string };
+  /** Beans each person on camera (host + guests) got from gifts in this live. */
+  beans?: Record<string, number>;
 }
 
 export interface LiveJoinResult {
