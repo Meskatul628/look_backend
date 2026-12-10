@@ -722,3 +722,25 @@ describe('Live viewers', () => {
     expect(left.viewerCount).toBe(0);
   });
 });
+
+describe('Host app drops', () => {
+  it('ends every live the host is running', async () => {
+    const endRoom = vi.fn().mockResolvedValue({ ended: true });
+    const repo = {
+      listLiveRoomHosts: vi.fn().mockResolvedValue([
+        { roomId, hostId },
+        { roomId: 'other', hostId: guestId },
+      ]),
+      endRoom,
+    } as unknown as ILiveRepository;
+    const broadcast = vi.fn();
+    const service = new LiveService(repo, new MockLiveTokenProvider(), {
+      emitToUser: vi.fn(),
+      emitToUsers: vi.fn(),
+      emitToRoom: vi.fn(),
+      broadcast,
+    });
+    expect(await service.endRoomsOfHost(hostId)).toEqual({ ended: 1 });
+    expect(endRoom).toHaveBeenCalledWith(hostId, roomId);
+  });
+});

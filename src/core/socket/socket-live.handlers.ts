@@ -17,6 +17,8 @@ export interface SocketLiveHandlers {
     userLevel: number;
     isVip: boolean;
   }>;
+  /** Ends every live this user is hosting (their app went away). */
+  endRoomsOfHost?: (hostId: string) => Promise<{ ended: number }>;
   /** Saves a comment (with sender name/avatar) and returns it. */
   addComment?: (
     userId: string,

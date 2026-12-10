@@ -108,6 +108,22 @@ export class LiveService {
     return res;
   }
 
+  /** Ends all lives hosted by [hostId] (their app went away). */
+  async endRoomsOfHost(hostId: string): Promise<{ ended: number }> {
+    if (!this.liveRepo.listLiveRoomHosts) return { ended: 0 };
+    const rooms = (await this.liveRepo.listLiveRoomHosts()).filter((r) => r.hostId === hostId);
+    let ended = 0;
+    for (const { roomId } of rooms) {
+      try {
+        await this.endRoom(hostId, roomId);
+        ended += 1;
+      } catch {
+        // Already ended.
+      }
+    }
+    return { ended };
+  }
+
   /** When each live's host was first seen without a connection. */
   private readonly hostOfflineSince = new Map<string, number>();
 

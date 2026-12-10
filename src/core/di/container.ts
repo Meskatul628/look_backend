@@ -244,6 +244,7 @@ export function createContainer(overrides: ContainerOverrides = {}): AppContaine
     incrementHearts: (roomId, count) => liveService.incrementHearts(roomId, count),
     getSenderSummary: (userId) => liveService.getSenderSummary(userId),
     addComment: (userId, roomId, message) => liveService.addComment(userId, roomId, message),
+    endRoomsOfHost: (hostId) => liveService.endRoomsOfHost(hostId),
   };
 
   const supportEmailSender = isSupportEmailSender(baseOtpSender) ? baseOtpSender : undefined;
@@ -261,7 +262,7 @@ export function createContainer(overrides: ContainerOverrides = {}): AppContaine
     liveHandlers,
     liveGuestBiller: { billDueGuests: (now) => liveService.billDueGuests(now) },
     liveRoomSweeper: {
-      sweep: () => liveService.endAbandonedRooms((id) => presenceTracker.isUserOnline(id)),
+      sweep: () => liveService.endAbandonedRooms((id) => presenceTracker.isUserOnline(id), 15_000),
     },
     checkDatabaseHealth: overrides.checkDatabaseHealth ?? defaultCheckDatabaseHealth,
     loadAccountStatus,
