@@ -49,6 +49,9 @@ export interface SocketServerDeps {
 /**
  * Initializes Socket.IO with injected presence, message/live ports & optional Redis adapter.
  */
+/** How long a dropped connection may stay away before leaving its lives. */
+export const LIVE_RECONNECT_GRACE_MS = 60_000;
+
 export function initSocketServer(
   httpServer: HttpServer,
   deps: SocketServerDeps = {},
@@ -255,18 +258,27 @@ export function initSocketServer(
       metricsRegistry.decrementActiveSockets();
       logger.debug({ socketId: socket.id, userId: user.sub, reason }, 'Socket disconnected');
       if (liveHandlers && joinedLiveRooms.size > 0) {
-        for (const roomId of joinedLiveRooms) {
-          void liveHandlers
-            .leaveRoom(user.sub, roomId)
-            .then((res) => {
-              io.to(`live:${roomId}`).emit(SocketEvents.LIVE_VIEWER_COUNT, {
-                roomId,
-                viewerCount: res.viewerCount,
-              });
-            })
-            .catch(() => {});
-        }
+        // A phone that locks or switches network drops its socket for a
+        // moment. Wait before taking the user out of the live (and off a
+        // guest seat or private call); if they are back by then, keep them.
+        const rooms = Array.from(joinedLiveRooms);
         joinedLiveRooms.clear();
+        const userId = user.sub;
+        const timer = setTimeout(() => {
+          if (presenceTracker.isUserOnline(userId)) return;
+          for (const roomId of rooms) {
+            void liveHandlers
+              .leaveRoom(userId, roomId)
+              .then((res) => {
+                io.to(`live:${roomId}`).emit(SocketEvents.LIVE_VIEWER_COUNT, {
+                  roomId,
+                  viewerCount: res.viewerCount,
+                });
+              })
+              .catch(() => {});
+          }
+        }, LIVE_RECONNECT_GRACE_MS);
+        timer.unref?.();
       }
       const wentOffline = presenceTracker.removeSocket(user.sub, socket.id);
       if (wentOffline) {
