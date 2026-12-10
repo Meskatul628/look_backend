@@ -21,6 +21,7 @@ describe('Sector 5 — Discover, Ranking, My Level & Invitation Tests', () => {
     const mockPrisma = {
       userBlock: { findMany: vi.fn().mockResolvedValue([]) },
       userFollow: { findMany: vi.fn().mockResolvedValue([]) },
+      multiGuestRequest: { findMany: vi.fn().mockResolvedValue([]) },
       liveRoom: {
         findMany: vi.fn().mockResolvedValue([
           {
@@ -417,6 +418,7 @@ describe('Home pagination', () => {
       userBlock: { findMany: vi.fn().mockResolvedValue([]) },
       userFollow: { findMany: vi.fn().mockResolvedValue([]) },
       liveRoom: { findMany: vi.fn().mockResolvedValue(rooms) },
+      multiGuestRequest: { findMany: vi.fn().mockResolvedValue([]) },
       user: {
         findMany: vi.fn().mockResolvedValue(rooms.map((r, i) => host(r.hostId, i))),
         count: vi.fn().mockResolvedValue(99),
@@ -432,5 +434,28 @@ describe('Home pagination', () => {
     expect(p3.items.map((h) => h.name)).toEqual(['Host 4']);
     expect(p3.hasMore).toBe(false);
     expect(p3.items.every((h) => h.live)).toBe(true);
+  });
+
+  it('adds a card for a Live Now guest that opens the same live', async () => {
+    const rooms = [room(0)];
+    const guestId = '6b0bc4a172aae9e26c3900aa';
+    const userFindMany = vi
+      .fn()
+      .mockResolvedValueOnce([host(rooms[0].hostId, 0)])
+      .mockResolvedValueOnce([host(guestId, 7)]);
+    const prisma = {
+      userBlock: { findMany: vi.fn().mockResolvedValue([]) },
+      userFollow: { findMany: vi.fn().mockResolvedValue([]) },
+      liveRoom: { findMany: vi.fn().mockResolvedValue(rooms) },
+      multiGuestRequest: {
+        findMany: vi.fn().mockResolvedValue([{ roomId: rooms[0].id, userId: guestId }]),
+      },
+      user: { findMany: userFindMany },
+    } as unknown as PrismaClient;
+    const repo = new PrismaDiscoverRepository(prisma);
+
+    const page = await repo.discoverHostsPage({ viewerId, tab: 'all', page: 1, limit: 20 });
+    expect(page.items.map((h) => h.name)).toEqual(['Host 0', 'Host 7']);
+    expect(page.items[1]).toMatchObject({ hostId: guestId, roomId: rooms[0].id, live: true });
   });
 });

@@ -78,3 +78,14 @@ model LiveComment {
 
   @@index([roomId, createdAt])
 }
+
+/// Who is watching a live right now (the host is not counted).
+model LiveViewer {
+  id       String   @id @default(auto()) @map("_id") @db.ObjectId
+  roomId   String   @db.ObjectId
+  userId   String   @db.ObjectId
+  joinedAt DateTime @default(now())
+
+  @@unique([roomId, userId])
+  @@index([roomId, joinedAt])
+}

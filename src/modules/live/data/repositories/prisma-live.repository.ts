@@ -6,6 +6,7 @@ import {
   LiveGuestsState,
   LiveRoomEntity,
   LiveSenderSummary,
+  LiveViewerEntity,
 } from '../../domain/entities/live.entity';
 import { ILiveRepository, StartPrivateCallRecord } from '../../domain/repositories/live.repository';
 import {
@@ -114,7 +115,7 @@ export class PrismaLiveRepository implements ILiveRepository {
         status: 'LIVE',
         countryFlag: host.countryFlag,
         coinsPerMinute: rate,
-        viewerCount: 1,
+        viewerCount: 0,
       },
     });
 
@@ -139,9 +140,19 @@ export class PrismaLiveRepository implements ILiveRepository {
       throw new ForbiddenError('The host is in a private call right now');
     }
 
+    // One row per person watching, so opening the live twice (REST and
+    // socket) never counts someone twice. The host is not a viewer.
+    if (existing.hostId !== cleanUserId) {
+      await this.prisma.liveViewer.upsert({
+        where: { roomId_userId: { roomId: cleanRoomId, userId: cleanUserId } },
+        update: {},
+        create: { roomId: cleanRoomId, userId: cleanUserId },
+      });
+    }
+    const viewerCount = await this.prisma.liveViewer.count({ where: { roomId: cleanRoomId } });
     const updated = await this.prisma.liveRoom.update({
       where: { id: cleanRoomId },
-      data: { viewerCount: { increment: 1 } },
+      data: { viewerCount },
     });
 
     const [host, follow, pkBattle] = await Promise.all([
@@ -167,13 +178,16 @@ export class PrismaLiveRepository implements ILiveRepository {
   }
 
   async leaveRoom(userId: string, roomId: string): Promise<{ left: boolean; viewerCount: number }> {
-    assertLiveObjectId(userId, 'userId');
+    const cleanUserId = assertLiveObjectId(userId, 'userId');
     const cleanRoomId = assertLiveObjectId(roomId, 'roomId');
 
     const existing = await this.prisma.liveRoom.findUnique({ where: { id: cleanRoomId } });
     if (!existing) throw new NotFoundError('Live room not found');
 
-    const nextViewerCount = Math.max(0, existing.viewerCount - 1);
+    await this.prisma.liveViewer.deleteMany({
+      where: { roomId: cleanRoomId, userId: cleanUserId },
+    });
+    const nextViewerCount = await this.prisma.liveViewer.count({ where: { roomId: cleanRoomId } });
     await this.prisma.liveRoom.update({
       where: { id: cleanRoomId },
       data: { viewerCount: nextViewerCount },
@@ -212,8 +226,41 @@ export class PrismaLiveRepository implements ILiveRepository {
     });
     // Guests stop paying the moment the live ends.
     await this.prisma.multiGuestRequest.deleteMany({ where: { roomId: cleanRoomId } });
+    await this.prisma.liveViewer.deleteMany({ where: { roomId: cleanRoomId } });
 
     return { ended: true };
+  }
+
+  /** People watching the live now, newest first (for the viewers list). */
+  async listViewers(roomId: string, limit = 100): Promise<LiveViewerEntity[]> {
+    const cleanRoomId = assertLiveObjectId(roomId, 'roomId');
+    const rows = await this.prisma.liveViewer.findMany({
+      where: { roomId: cleanRoomId },
+      orderBy: { joinedAt: 'desc' },
+      take: Math.min(Math.max(limit, 1), 200),
+      select: { userId: true, joinedAt: true },
+    });
+    if (rows.length === 0) return [];
+    const users = await this.prisma.user.findMany({
+      where: { id: { in: rows.map((r) => r.userId) } },
+      select: { id: true, displayId: true, name: true, avatarUrl: true, level: true },
+    });
+    const byId = new Map(users.map((u) => [u.id, u]));
+    return rows.flatMap((r) => {
+      const u = byId.get(r.userId);
+      return u
+        ? [
+            {
+              userId: u.id,
+              displayId: u.displayId,
+              name: u.name,
+              avatarUrl: u.avatarUrl ?? null,
+              level: u.level,
+              joinedAt: r.joinedAt.toISOString(),
+            },
+          ]
+        : [];
+    });
   }
 
   async getRoomById(roomId: string): Promise<LiveRoomEntity> {

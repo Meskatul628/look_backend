@@ -246,6 +246,10 @@ export class LiveService {
       : Promise.resolve([]);
   }
 
+  listViewers(roomId: string) {
+    return this.liveRepo.listViewers ? this.liveRepo.listViewers(roomId) : Promise.resolve([]);
+  }
+
   listGuests(roomId: string) {
     if (!this.liveRepo.listGuests) {
       return Promise.resolve({ requests: [], activeGuests: [] });

@@ -47,11 +47,7 @@ export function createAdminRoutes(
   const userParams = objectIdParamSchema('userId');
   const reportParams = objectIdParamSchema('reportId');
 
-  router.use(
-    authMiddleware,
-    requireActiveAccount(loadAccountStatus),
-    requireRole(UserRole.ADMIN),
-  );
+  router.use(authMiddleware, requireActiveAccount(loadAccountStatus), requireRole(UserRole.ADMIN));
 
   router.get(
     '/offers',

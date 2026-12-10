@@ -97,6 +97,11 @@ export class LiveController {
     sendSuccess(res, data);
   };
 
+  listViewers = async (req: Request, res: Response): Promise<void> => {
+    const data = await this.liveService.listViewers(req.params.roomId);
+    sendSuccess(res, data);
+  };
+
   listGuests = async (req: Request, res: Response): Promise<void> => {
     const data = await this.liveService.listGuests(req.params.roomId);
     sendSuccess(res, data);

@@ -210,12 +210,14 @@ export interface ResolvedWithdrawConfig {
 export const DEFAULT_WITHDRAW_PRESETS = [1000, 5000, 10000, 50000];
 
 export async function getWithdrawConfig(prisma: PrismaClient): Promise<ResolvedWithdrawConfig> {
-  const delegate = (prisma as unknown as {
-    withdrawConfig?: {
-      findUnique: PrismaClient['withdrawConfig']['findUnique'];
-      create: PrismaClient['withdrawConfig']['create'];
-    };
-  }).withdrawConfig;
+  const delegate = (
+    prisma as unknown as {
+      withdrawConfig?: {
+        findUnique: PrismaClient['withdrawConfig']['findUnique'];
+        create: PrismaClient['withdrawConfig']['create'];
+      };
+    }
+  ).withdrawConfig;
 
   if (!delegate) {
     return {
@@ -259,8 +261,7 @@ export async function getWithdrawConfig(prisma: PrismaClient): Promise<ResolvedW
     beansPerUnit: cfg.beansPerUnit,
     bdtPerUnit: cfg.bdtPerUnit,
     minWithdrawBeans: cfg.minWithdrawBeans,
-    presetAmounts:
-      cfg.presetAmounts.length > 0 ? cfg.presetAmounts : [...DEFAULT_WITHDRAW_PRESETS],
+    presetAmounts: cfg.presetAmounts.length > 0 ? cfg.presetAmounts : [...DEFAULT_WITHDRAW_PRESETS],
     updatedAt: cfg.updatedAt.toISOString(),
   };
 }

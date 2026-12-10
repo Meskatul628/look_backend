@@ -18,8 +18,7 @@ export class SupportService {
   async createTicket(input: CreateSupportTicketInput) {
     const [ticket, displayId] = await Promise.all([
       this.supportRepo.createTicket(input),
-      this.supportRepo.findUserDisplayId?.(input.userId).catch(() => null) ??
-        Promise.resolve(null),
+      this.supportRepo.findUserDisplayId?.(input.userId).catch(() => null) ?? Promise.resolve(null),
     ]);
     if (this.emailSender) {
       await this.emailSender.sendSupportEmail({

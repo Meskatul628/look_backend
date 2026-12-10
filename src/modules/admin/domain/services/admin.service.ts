@@ -1,9 +1,6 @@
 import { IRealtimePublisher } from '@core/interfaces/realtime-publisher';
 import { SocketEvents } from '@core/socket/socket-events';
-import {
-  LegalConfigEntity,
-  UpdateLegalConfigInput,
-} from '@modules/support/domain/legal-defaults';
+import { LegalConfigEntity, UpdateLegalConfigInput } from '@modules/support/domain/legal-defaults';
 import {
   AdminOfferEntity,
   CreateAdminOfferInput,

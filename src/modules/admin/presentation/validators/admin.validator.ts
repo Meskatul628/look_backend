@@ -59,11 +59,7 @@ export const updateAdminTopUpPackageSchema = createAdminTopUpPackageSchema
 
 export const upsertAdminPaymentMethodSchema = z.object({
   method: z.nativeEnum(PaymentMethod),
-  accountNumber: z
-    .string()
-    .trim()
-    .min(11, 'Payment number must be at least 11 digits')
-    .max(20),
+  accountNumber: z.string().trim().min(11, 'Payment number must be at least 11 digits').max(20),
   accountType: z.string().trim().min(2).max(40).optional(),
   instructions: z.string().trim().min(2).max(240).optional(),
   isEnabled: z.boolean().optional(),
@@ -83,7 +79,12 @@ export const rejectAdminTopUpOrderSchema = z.object({
 export const updateAdminWithdrawConfigSchema = z.object({
   beansPerUnit: z.number().int().positive('Points/Beans per unit must be positive').max(10_000_000),
   bdtPerUnit: z.number().positive('BDT per unit must be positive').max(10_000_000),
-  minWithdrawBeans: z.number().int().positive('Minimum beans must be positive').max(10_000_000).optional(),
+  minWithdrawBeans: z
+    .number()
+    .int()
+    .positive('Minimum beans must be positive')
+    .max(10_000_000)
+    .optional(),
   presetAmounts: z.array(z.number().int().positive()).min(1).max(8).optional(),
 });
 
@@ -144,6 +145,14 @@ export const updateAdminReportStatusSchema = z.object({
 });
 
 export const updateAdminLegalConfigSchema = z.object({
-  termsContent: z.string().trim().min(10, 'Terms & Conditions must be at least 10 characters').max(20000),
-  privacyContent: z.string().trim().min(10, 'Privacy Policy must be at least 10 characters').max(20000),
+  termsContent: z
+    .string()
+    .trim()
+    .min(10, 'Terms & Conditions must be at least 10 characters')
+    .max(20000),
+  privacyContent: z
+    .string()
+    .trim()
+    .min(10, 'Privacy Policy must be at least 10 characters')
+    .max(20000),
 });

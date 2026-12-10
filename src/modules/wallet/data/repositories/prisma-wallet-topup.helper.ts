@@ -264,8 +264,7 @@ export async function creditTopUpOrderInTx(
       status: TopUpStatus.completed,
       currentStep: 3,
       statusMessage: options.statusMessage,
-      gatewayTxnId:
-        options.gatewayTxnId?.trim() || order.gatewayTxnId || `TXN-${order.orderCode}`,
+      gatewayTxnId: options.gatewayTxnId?.trim() || order.gatewayTxnId || `TXN-${order.orderCode}`,
       completedAt: new Date(),
     },
   });
@@ -344,7 +343,11 @@ export async function verifyUserTopUpPurchase(
       throw new BadRequestError('Failed order cannot be verified');
     }
 
-    const { order: updatedOrder, wallet, nextLevel } = await creditTopUpOrderInTx(tx, order, user, {
+    const {
+      order: updatedOrder,
+      wallet,
+      nextLevel,
+    } = await creditTopUpOrderInTx(tx, order, user, {
       statusMessage: 'Diamonds credited to your wallet',
       gatewayTxnId,
     });

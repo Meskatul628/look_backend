@@ -142,10 +142,7 @@ export class AdminController {
   };
 
   payWithdraw = async (req: Request, res: Response): Promise<void> => {
-    const updated = await this.adminService.payWithdraw(
-      req.params.withdrawId,
-      req.body?.adminNote,
-    );
+    const updated = await this.adminService.payWithdraw(req.params.withdrawId, req.body?.adminNote);
     sendSuccess(res, updated, 'Withdraw request marked as paid');
   };
 
