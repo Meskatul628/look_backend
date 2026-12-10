@@ -56,7 +56,7 @@ export async function executeSendGift(
       }),
       tx.user.findUnique({
         where: { id: recipientId },
-        select: { id: true },
+        select: { id: true, name: true },
       }),
     ]);
 
@@ -136,6 +136,7 @@ export async function executeSendGift(
     return {
       transactionId: giftTx.id,
       senderName: sender.name,
+      recipientName: recipient.name,
       giftId: gift.id,
       giftName: gift.name,
       giftIcon: gift.icon,
@@ -160,6 +161,9 @@ export async function executeSendGift(
       roomId,
       senderId,
       senderName: result.senderName,
+      // Who got it (the host or a Live Now guest).
+      recipientId,
+      recipientName: result.recipientName,
       giftId: result.giftId,
       giftName: result.giftName,
       giftIcon: result.giftIcon,
