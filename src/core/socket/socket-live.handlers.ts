@@ -31,6 +31,9 @@ export interface SocketLiveHandlers {
     isVip: boolean;
     message: string;
     createdAt: string;
+    isPrivate?: boolean;
+    /** Set for private-call comments: deliver to these users only. */
+    visibleTo?: string[];
   }>;
 }
 
@@ -127,8 +130,10 @@ export function registerLiveSocketHandlers(
       lastCommentAt = now;
 
       let commentPayload: Record<string, unknown>;
+      let privateTo: string[] | null = null;
       if (liveHandlers?.addComment) {
-        const saved = await liveHandlers.addComment(userId, roomId, message);
+        const { visibleTo, ...saved } = await liveHandlers.addComment(userId, roomId, message);
+        if (visibleTo && visibleTo.length > 0) privateTo = visibleTo;
         commentPayload = { ...saved, roomId, clientId };
       } else {
         const sender = liveHandlers
@@ -147,7 +152,14 @@ export function registerLiveSocketHandlers(
         };
       }
 
-      io.to(`live:${roomId}`).emit(SocketEvents.LIVE_COMMENT_BROADCAST, commentPayload);
+      if (privateTo) {
+        // Private call: only the host and the caller get it, never the room.
+        let target = io.to(`user:${privateTo[0]}`);
+        for (const id of privateTo.slice(1)) target = target.to(`user:${id}`);
+        target.emit(SocketEvents.LIVE_COMMENT_BROADCAST, commentPayload);
+      } else {
+        io.to(`live:${roomId}`).emit(SocketEvents.LIVE_COMMENT_BROADCAST, commentPayload);
+      }
       ack?.({ ok: true, data: commentPayload });
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Failed to send live comment';

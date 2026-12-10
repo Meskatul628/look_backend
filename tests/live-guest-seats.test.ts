@@ -351,7 +351,12 @@ describe('Live comments over Socket.IO', () => {
     socket.join = vi.fn().mockResolvedValue(undefined);
     socket.leave = vi.fn().mockResolvedValue(undefined);
     const roomEmit = vi.fn();
-    const io = { to: vi.fn().mockReturnValue({ emit: roomEmit }) };
+    const target: { emit: typeof roomEmit; to: ReturnType<typeof vi.fn> } = {
+      emit: roomEmit,
+      to: vi.fn(),
+    };
+    target.to.mockReturnValue(target);
+    const io = { to: vi.fn().mockReturnValue(target) };
     const handlers = {
       joinRoom: vi.fn().mockResolvedValue({ viewerCount: 2 }),
       leaveRoom: vi.fn().mockResolvedValue({ viewerCount: 1 }),
@@ -370,7 +375,7 @@ describe('Live comments over Socket.IO', () => {
       new Promise<{ ok: boolean; data?: Record<string, unknown>; error?: string }>((resolve) =>
         socket.emit(event, payload, resolve),
       );
-    return { send, roomEmit };
+    return { send, roomEmit, io, target };
   }
 
   it('only lets people inside the live comment', async () => {
@@ -410,6 +415,36 @@ describe('Live comments over Socket.IO', () => {
         clientId: 'local-1',
       }),
     );
+  });
+
+  it('keeps private-call comments between the host and the caller', async () => {
+    const addComment = vi.fn().mockResolvedValue({
+      id: 'c2',
+      userId: viewerId,
+      userName: 'Riya',
+      userAvatar: null,
+      userLevel: 3,
+      isVip: false,
+      message: 'just us',
+      createdAt: new Date().toISOString(),
+      isPrivate: true,
+      visibleTo: [hostId, viewerId],
+    });
+    const { send, roomEmit, io, target } = await setup(addComment);
+    await send(SocketEvents.LIVE_JOIN, { roomId });
+    io.to.mockClear();
+    roomEmit.mockClear();
+    const res = await send(SocketEvents.LIVE_COMMENT, { roomId, message: 'just us' });
+
+    expect(res.ok).toBe(true);
+    expect(io.to).toHaveBeenCalledWith(`user:${hostId}`);
+    expect(target.to).toHaveBeenCalledWith(`user:${viewerId}`);
+    expect(io.to).not.toHaveBeenCalledWith(`live:${roomId}`);
+    expect(roomEmit).toHaveBeenCalledWith(
+      SocketEvents.LIVE_COMMENT_BROADCAST,
+      expect.objectContaining({ id: 'c2', isPrivate: true }),
+    );
+    expect(roomEmit.mock.calls[0][1]).not.toHaveProperty('visibleTo');
   });
 
   it('slows down comment spam', async () => {
@@ -504,6 +539,41 @@ describe('Private (single) call', () => {
     expect(broadcast).toHaveBeenCalledWith(
       SocketEvents.LIVE_ROOMS_UPDATED,
       expect.objectContaining({ roomId, status: 'PRIVATE_CALL' }),
+    );
+  });
+});
+
+describe('Private call chat history', () => {
+  it('stores private-call comments as private and only lets the two of them write', async () => {
+    const { PrismaLiveRepository } =
+      await import('@modules/live/data/repositories/prisma-live.repository');
+    const create = vi.fn(async ({ data }: { data: Record<string, unknown> }) => ({
+      id: 'c9',
+      createdAt: new Date(),
+      userAvatar: null,
+      ...data,
+    }));
+    const prisma = {
+      liveRoom: {
+        findUnique: vi.fn().mockResolvedValue({ hostId, privateCallUserId: guestId }),
+      },
+      liveComment: { create },
+    } as unknown as ConstructorParameters<typeof PrismaLiveRepository>[0];
+    const repo = new PrismaLiveRepository(prisma);
+    const sender = (userId: string) => ({
+      userId,
+      userName: 'X',
+      userAvatar: null,
+      userLevel: 1,
+      isVip: false,
+    });
+
+    const saved = await repo.saveComment(roomId, sender(guestId), 'hi');
+    expect(create).toHaveBeenCalledWith({ data: expect.objectContaining({ isPrivate: true }) });
+    expect(saved.visibleTo).toEqual([hostId, guestId]);
+
+    await expect(repo.saveComment(roomId, sender(viewerId), 'me too')).rejects.toThrow(
+      /private call/,
     );
   });
 });
