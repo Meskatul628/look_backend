@@ -82,6 +82,8 @@ export interface AppContainer {
   liveHandlers: SocketLiveHandlers;
   /** Charges Live Now guests per minute (driven by a timer in server.ts). */
   liveGuestBiller: { billDueGuests: (now?: Date) => Promise<{ charged: number; removed: number }> };
+  /** Ends lives whose host app is no longer connected. */
+  liveRoomSweeper: { sweep: () => Promise<{ ended: number }> };
   checkDatabaseHealth: () => Promise<boolean>;
   loadAccountStatus: AccountStatusLoader;
   close: () => Promise<void>;
@@ -258,6 +260,9 @@ export function createContainer(overrides: ContainerOverrides = {}): AppContaine
     socketHandlers,
     liveHandlers,
     liveGuestBiller: { billDueGuests: (now) => liveService.billDueGuests(now) },
+    liveRoomSweeper: {
+      sweep: () => liveService.endAbandonedRooms((id) => presenceTracker.isUserOnline(id)),
+    },
     checkDatabaseHealth: overrides.checkDatabaseHealth ?? defaultCheckDatabaseHealth,
     loadAccountStatus,
     close: async () => {

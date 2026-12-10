@@ -629,3 +629,51 @@ describe('Private call chat history', () => {
     );
   });
 });
+
+describe('Lives whose host disconnected', () => {
+  it('ends a live once its host has been offline for the grace period', async () => {
+    const endRoom = vi.fn().mockResolvedValue({ ended: true });
+    const repo = {
+      listLiveRoomHosts: vi.fn().mockResolvedValue([
+        { roomId, hostId },
+        { roomId: 'r2', hostId: guestId },
+      ]),
+      endRoom,
+    } as unknown as ILiveRepository;
+    const broadcast = vi.fn();
+    const service = new LiveService(repo, new MockLiveTokenProvider(), {
+      emitToUser: vi.fn(),
+      emitToUsers: vi.fn(),
+      emitToRoom: vi.fn(),
+      broadcast,
+    });
+    const online = (id: string) => id === guestId;
+
+    expect(await service.endAbandonedRooms(online, 45_000, 1_000)).toEqual({ ended: 0 });
+    expect(await service.endAbandonedRooms(online, 45_000, 30_000)).toEqual({ ended: 0 });
+    expect(await service.endAbandonedRooms(online, 45_000, 47_000)).toEqual({ ended: 1 });
+
+    expect(endRoom).toHaveBeenCalledTimes(1);
+    expect(endRoom).toHaveBeenCalledWith(hostId, roomId);
+    expect(broadcast).toHaveBeenCalledWith(
+      SocketEvents.LIVE_ROOMS_UPDATED,
+      expect.objectContaining({ roomId, status: 'ENDED' }),
+    );
+  });
+
+  it('keeps the live when the host comes back in time', async () => {
+    const endRoom = vi.fn();
+    const repo = {
+      listLiveRoomHosts: vi.fn().mockResolvedValue([{ roomId, hostId }]),
+      endRoom,
+    } as unknown as ILiveRepository;
+    const service = new LiveService(repo, new MockLiveTokenProvider());
+    let online = false;
+    await service.endAbandonedRooms(() => online, 45_000, 0);
+    online = true;
+    await service.endAbandonedRooms(() => online, 45_000, 20_000);
+    online = false;
+    await service.endAbandonedRooms(() => online, 45_000, 50_000);
+    expect(endRoom).not.toHaveBeenCalled();
+  });
+});

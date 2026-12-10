@@ -66,4 +66,6 @@ export interface ILiveRepository {
   ): Promise<LiveCommentEntity>;
   /** Latest [limit] messages of a room, oldest first. */
   listComments?(roomId: string, limit?: number): Promise<LiveCommentEntity[]>;
+  /** Every room that is LIVE right now, with its host (for the sweeper). */
+  listLiveRoomHosts?(): Promise<{ roomId: string; hostId: string }[]>;
 }
