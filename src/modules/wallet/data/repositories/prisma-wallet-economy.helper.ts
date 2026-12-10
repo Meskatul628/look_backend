@@ -157,6 +157,14 @@ export async function executeSendGift(
     OBJECT_ID_REGEX.test(input.contextId)
   ) {
     const roomId = input.contextId;
+    // What the receiver has got in this live so far (for their video tile).
+    const recipientLiveBeans = await prisma.giftTransaction
+      .aggregate({
+        where: { contextType: 'LIVE_ROOM', contextId: roomId, recipientId },
+        _sum: { beansEarned: true },
+      })
+      .then((r) => r._sum.beansEarned ?? 0)
+      .catch(() => null);
     realtimePublisher?.emitToRoom?.(`live:${roomId}`, SocketEvents.LIVE_GIFT_BROADCAST, {
       roomId,
       senderId,
@@ -164,6 +172,8 @@ export async function executeSendGift(
       // Who got it (the host or a Live Now guest).
       recipientId,
       recipientName: result.recipientName,
+      recipientLiveBeans,
+      beansEarned: result.beansEarned,
       giftId: result.giftId,
       giftName: result.giftName,
       giftIcon: result.giftIcon,
