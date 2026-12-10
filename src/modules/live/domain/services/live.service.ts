@@ -108,6 +108,48 @@ export class LiveService {
     return res;
   }
 
+  /** When each live's host was first seen without a connection. */
+  private readonly hostOfflineSince = new Map<string, number>();
+
+  /**
+   * Ends lives whose host has been gone (no app connection) for [graceMs]:
+   * an app that crashed, was killed or lost its network never ends its
+   * live itself, and such a live must not stay on Home.
+   */
+  async endAbandonedRooms(
+    isHostOnline: (hostId: string) => boolean,
+    graceMs = 45_000,
+    now = Date.now(),
+  ): Promise<{ ended: number }> {
+    if (!this.liveRepo.listLiveRoomHosts) return { ended: 0 };
+    const rooms = await this.liveRepo.listLiveRoomHosts();
+    const live = new Set(rooms.map((r) => r.roomId));
+    for (const id of this.hostOfflineSince.keys()) {
+      if (!live.has(id)) this.hostOfflineSince.delete(id);
+    }
+    let ended = 0;
+    for (const { roomId, hostId } of rooms) {
+      if (isHostOnline(hostId)) {
+        this.hostOfflineSince.delete(roomId);
+        continue;
+      }
+      const since = this.hostOfflineSince.get(roomId);
+      if (since === undefined) {
+        this.hostOfflineSince.set(roomId, now);
+        continue;
+      }
+      if (now - since < graceMs) continue;
+      try {
+        await this.endRoom(hostId, roomId);
+        ended += 1;
+      } catch {
+        // Already ended elsewhere; it drops out of the list next time.
+      }
+      this.hostOfflineSince.delete(roomId);
+    }
+    return { ended };
+  }
+
   async getToken(roomId: string, role: LiveRole, userId?: string) {
     const room = await this.liveRepo.getRoomById(roomId);
     if (role === 'publisher') {

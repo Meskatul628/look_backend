@@ -4,6 +4,7 @@ import { env } from './core/config/env';
 import { connectDatabase, disconnectDatabase } from './core/database/prisma';
 import { createContainer } from './core/di/container';
 import { startLiveGuestBillingJob } from './core/jobs/live-guest-billing.job';
+import { startLiveRoomSweepJob } from './core/jobs/live-room-sweep.job';
 import { startTokenCleanupJob } from './core/jobs/token-cleanup.job';
 import { logger } from './core/logger/logger';
 import { closeRateLimitRedis } from './core/middleware/rate-limit.middleware';
@@ -25,6 +26,8 @@ async function bootstrap(): Promise<void> {
   });
   const cleanupJob = startTokenCleanupJob({ runOnStart: true });
   const billingJob = startLiveGuestBillingJob(container.liveGuestBiller);
+  // Presence is tracked in this process (the server runs as one process).
+  const sweepJob = startLiveRoomSweepJob(container.liveRoomSweeper);
 
   server.listen(env.PORT, () => {
     logger.info(
@@ -43,6 +46,7 @@ async function bootstrap(): Promise<void> {
     logger.info({ signal }, 'Graceful shutdown initiated');
     cleanupJob.stop();
     billingJob.stop();
+    sweepJob.stop();
     io.close();
     server.close(async () => {
       await Promise.all([container.close(), closeRateLimitRedis(), disconnectDatabase()]);

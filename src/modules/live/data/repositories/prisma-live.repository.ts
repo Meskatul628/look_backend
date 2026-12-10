@@ -350,6 +350,15 @@ export class PrismaLiveRepository implements ILiveRepository {
     return visibleTo ? { ...comment, isPrivate: true, visibleTo } : comment;
   }
 
+  async listLiveRoomHosts(): Promise<{ roomId: string; hostId: string }[]> {
+    const rows = await this.prisma.liveRoom.findMany({
+      where: { status: 'LIVE' },
+      select: { id: true, hostId: true },
+      take: 1000,
+    });
+    return rows.map((r) => ({ roomId: r.id, hostId: r.hostId }));
+  }
+
   async listComments(roomId: string, limit = 30): Promise<LiveCommentEntity[]> {
     const cleanRoomId = assertLiveObjectId(roomId, 'roomId');
     const take = Math.min(Math.max(limit, 1), 100);
