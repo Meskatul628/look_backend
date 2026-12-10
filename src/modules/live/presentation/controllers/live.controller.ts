@@ -70,7 +70,13 @@ export class LiveController {
   };
 
   requestMultiGuest = async (req: Request, res: Response): Promise<void> => {
-    const data = await this.liveService.requestMultiGuest(req.user!.sub, req.params.roomId);
+    const callRate = (req.body as { callRate?: number } | undefined)?.callRate;
+    const data = await this.liveService.requestMultiGuest(
+      req.user!.sub,
+      req.params.roomId,
+      'MULTI',
+      callRate,
+    );
     sendSuccess(res, data, 'Multi-guest request sent', 201);
   };
 

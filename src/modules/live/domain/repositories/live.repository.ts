@@ -69,6 +69,8 @@ export interface ILiveRepository {
   listComments?(roomId: string, limit?: number): Promise<LiveCommentEntity[]>;
   /** Every room that is LIVE right now, with its host (for the sweeper). */
   listLiveRoomHosts?(): Promise<{ roomId: string; hostId: string }[]>;
+  /** The user's private-call price (diamonds per minute). */
+  setUserCallRate?(userId: string, callRate: number): Promise<void>;
   /** People watching a live now. */
   listViewers?(roomId: string, limit?: number): Promise<LiveViewerEntity[]>;
 }

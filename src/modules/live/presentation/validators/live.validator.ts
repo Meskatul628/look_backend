@@ -7,6 +7,13 @@ export const createRoomSchema = z.object({
   callRate: z.coerce.number().int().min(0).max(100000).optional(),
 });
 
+/** Joining Live Now: the guest's own private-call price (diamonds/min). */
+export const multiGuestRequestSchema = z
+  .object({
+    callRate: z.coerce.number().int().min(1).max(100000).optional(),
+  })
+  .default({});
+
 export const togglePkSchema = z.object({
   opponentHostId: z.string().optional(),
 });

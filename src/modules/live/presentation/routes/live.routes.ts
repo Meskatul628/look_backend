@@ -4,7 +4,12 @@ import { validateRequest } from '@core/middleware/validate.middleware';
 import { asyncHandler } from '@core/utils/async-handler';
 import { objectIdParamSchema, paginationQuerySchema } from '@core/validators/common.validator';
 import { LiveController } from '../controllers/live.controller';
-import { createRoomSchema, guestTargetSchema, togglePkSchema } from '../validators/live.validator';
+import {
+  createRoomSchema,
+  guestTargetSchema,
+  multiGuestRequestSchema,
+  togglePkSchema,
+} from '../validators/live.validator';
 
 export function createLiveRoutes(controller: LiveController): Router {
   const router = Router();
@@ -51,7 +56,7 @@ export function createLiveRoutes(controller: LiveController): Router {
   );
   router.post(
     '/rooms/:roomId/multi-guest/request',
-    validateRequest({ params: roomParams }),
+    validateRequest({ params: roomParams, body: multiGuestRequestSchema }),
     asyncHandler(controller.requestMultiGuest),
   );
   router.delete(

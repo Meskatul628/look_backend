@@ -231,6 +231,14 @@ export class PrismaLiveRepository implements ILiveRepository {
     return { ended: true };
   }
 
+  async setUserCallRate(userId: string, callRate: number): Promise<void> {
+    const cleanUserId = assertLiveObjectId(userId, 'userId');
+    await this.prisma.user.update({
+      where: { id: cleanUserId },
+      data: { callCoinsPerMinute: Math.max(1, Math.round(callRate)) },
+    });
+  }
+
   /** People watching the live now, newest first (for the viewers list). */
   async listViewers(roomId: string, limit = 100): Promise<LiveViewerEntity[]> {
     const cleanRoomId = assertLiveObjectId(roomId, 'roomId');
