@@ -205,8 +205,17 @@ export class LiveService {
     return res;
   }
 
-  async requestMultiGuest(userId: string, roomId: string, kind: 'MULTI' | 'SINGLE' = 'MULTI') {
+  async requestMultiGuest(
+    userId: string,
+    roomId: string,
+    kind: 'MULTI' | 'SINGLE' = 'MULTI',
+    callRate?: number,
+  ) {
     const res = await this.liveRepo.requestMultiGuest(userId, roomId, kind);
+    // A Live Now guest sets their own private-call price while joining.
+    if (kind === 'MULTI' && callRate !== undefined && this.liveRepo.setUserCallRate) {
+      await this.liveRepo.setUserCallRate(userId, callRate);
+    }
     const guests = this.liveRepo.listGuests
       ? await this.liveRepo.listGuests(roomId)
       : { requests: [], activeGuests: [] };

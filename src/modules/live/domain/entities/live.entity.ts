@@ -42,6 +42,8 @@ export interface LiveGuestEntity {
   /** "MULTI" (join the live) or "SINGLE" (private call). */
   kind: string;
   seatIndex: number | null;
+  /** The person's private-call price (diamonds per minute). */
+  callRate?: number | null;
 }
 
 export interface LiveGuestsState {
