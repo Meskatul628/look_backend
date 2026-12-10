@@ -73,7 +73,7 @@ model LiveComment {
   isVip      Boolean  @default(false)
   message    String
   /// Sent during a private call: only the host and the caller ever see it.
-  isPrivate  Boolean  @default(false)
+  isPrivate  Boolean?
   createdAt  DateTime @default(now())
 
   @@index([roomId, createdAt])

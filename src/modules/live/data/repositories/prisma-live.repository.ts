@@ -357,7 +357,7 @@ export class PrismaLiveRepository implements ILiveRepository {
       // Private-call chat never appears in the public history.
       where: {
         roomId: cleanRoomId,
-        OR: [{ isPrivate: false }, { isPrivate: { isSet: false } }],
+        OR: [{ isPrivate: false }, { isPrivate: null }, { isPrivate: { isSet: false } }],
       },
       orderBy: { createdAt: 'desc' },
       take,
