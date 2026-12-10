@@ -52,6 +52,9 @@ export interface SocketServerDeps {
 /** How long a dropped connection may stay away before leaving its lives. */
 export const LIVE_RECONNECT_GRACE_MS = 60_000;
 
+/** How long a host's dropped app may stay away before their live ends. */
+export const LIVE_HOST_DROP_GRACE_MS = 8_000;
+
 export function initSocketServer(
   httpServer: HttpServer,
   deps: SocketServerDeps = {},
@@ -257,6 +260,16 @@ export function initSocketServer(
     socket.on('disconnect', (reason) => {
       metricsRegistry.decrementActiveSockets();
       logger.debug({ socketId: socket.id, userId: user.sub, reason }, 'Socket disconnected');
+      // The host's app dropped (network gone, app killed): end their live for
+      // everyone after a few seconds unless they are back already.
+      if (liveHandlers?.endRoomsOfHost) {
+        const hostId = user.sub;
+        const endTimer = setTimeout(() => {
+          if (presenceTracker.isUserOnline(hostId)) return;
+          void liveHandlers.endRoomsOfHost?.(hostId).catch(() => {});
+        }, LIVE_HOST_DROP_GRACE_MS);
+        endTimer.unref?.();
+      }
       if (liveHandlers && joinedLiveRooms.size > 0) {
         // A phone that locks or switches network drops its socket for a
         // moment. Wait before taking the user out of the live (and off a
