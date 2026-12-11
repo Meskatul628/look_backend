@@ -195,8 +195,9 @@ export async function executeSendGift(
         .findUnique({ where: { id: room.activePkId } })
         .catch(() => null);
       const toB = current?.hostBId === recipientId;
+      // Points count only once the clock runs (not while "Ready 3 2 1").
       const updatedPk =
-        current?.status === 'ACTIVE'
+        current?.status === 'ACTIVE' && current.startedAt.getTime() <= Date.now()
           ? await prisma.pkBattle
               .update({
                 where: { id: room.activePkId },
@@ -219,6 +220,7 @@ export async function executeSendGift(
             status: updatedPk.status,
             startedAt: updatedPk.startedAt.toISOString(),
             endsAt: updatedPk.endsAt.toISOString(),
+            serverNow: new Date().toISOString(),
           },
         });
       }

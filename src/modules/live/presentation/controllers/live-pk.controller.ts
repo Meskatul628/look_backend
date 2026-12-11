@@ -20,6 +20,15 @@ export class LivePkController {
     sendSuccess(res, data, 'PK started');
   };
 
+  start = async (req: Request, res: Response): Promise<void> => {
+    const data = await this.pkService.start(
+      req.user!.sub,
+      req.params.roomId,
+      Number(req.body?.minutes ?? 5),
+    );
+    sendSuccess(res, data, 'PK started');
+  };
+
   decline = async (req: Request, res: Response): Promise<void> => {
     sendSuccess(res, await this.pkService.decline(req.user!.sub, req.params.pkId));
   };
