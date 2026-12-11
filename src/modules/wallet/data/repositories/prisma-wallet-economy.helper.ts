@@ -5,6 +5,7 @@ import { ErrorCodes } from '@core/constants/error-codes';
 import { BadRequestError, ForbiddenError, NotFoundError } from '@core/errors/app-error';
 import { IRealtimePublisher } from '@core/interfaces/realtime-publisher';
 import { SocketEvents } from '@core/socket/socket-events';
+import { runTxWithRetry } from '@core/utils/prisma-tx';
 import { assertNotBlocked } from '@core/utils/user-block';
 import { OBJECT_ID_REGEX } from '@core/validators/common.validator';
 import { CreateWithdrawInput, SendGiftInput } from '../../domain/entities/wallet.entity';
@@ -47,7 +48,8 @@ export async function executeSendGift(
   }
   await assertNotBlocked(prisma, senderId, recipientId, 'You cannot send gifts to this user.');
 
-  const result = await prisma.$transaction(async (tx) => {
+  // Retries on write conflicts (fast repeated gifts hit the same wallets).
+  const result = await runTxWithRetry(prisma, async (tx) => {
     const [gift, sender, recipient] = await Promise.all([
       tx.giftCatalogItem.findUnique({ where: { id: giftId } }),
       tx.user.findUnique({
