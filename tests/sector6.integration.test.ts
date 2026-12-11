@@ -196,6 +196,10 @@ describe('Sector 6 — Wallet, Top-Up, Gifts, Withdraw & Reseller Tests', () => 
 
     expect(res.totalCoins).toBe(354);
     expect(res.diamonds).toBe(646);
+    // Receiver gets 40% of 354 diamonds as beans; 60% stays with the platform.
+    expect(walletUpsert).toHaveBeenCalledWith(
+      expect.objectContaining({ update: { beans: { increment: 141 } } }),
+    );
     expect(res.recipientBeans).toBe(354);
     expect(giftTxCreate).toHaveBeenCalledTimes(1);
     expect(walletTxCreateMany).toHaveBeenCalledTimes(1);

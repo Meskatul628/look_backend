@@ -74,7 +74,8 @@ export async function executeSendGift(
       throw new BadRequestError('Insufficient diamond balance', ErrorCodes.INSUFFICIENT_BALANCE);
     }
 
-    const beansEarned = totalCoins * EconomyConstants.GIFT_DIAMOND_TO_BEAN_RATIO;
+    // Receiver gets 40% of the diamonds as beans; the other 60% is the platform's.
+    const beansEarned = giftBeansFor(totalCoins);
 
     const updatedSenderWallet = await tx.wallet.update({
       where: { userId: senderId },
@@ -373,4 +374,14 @@ export async function listUserWithdrawRequests(
     createdAt: row.createdAt.toISOString(),
     processedAt: row.processedAt?.toISOString() ?? null,
   }));
+}
+
+/** Beans a gift receiver earns for [totalCoins] diamonds (receiver share). */
+export function giftBeansFor(totalCoins: number): number {
+  return Math.floor(
+    (totalCoins *
+      EconomyConstants.GIFT_DIAMOND_TO_BEAN_RATIO *
+      EconomyConstants.GIFT_RECEIVER_SHARE_PERCENT) /
+      100,
+  );
 }
