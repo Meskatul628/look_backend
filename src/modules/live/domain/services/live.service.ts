@@ -8,6 +8,9 @@ import type { GuestChargeResult } from '../../data/repositories/prisma-live-bill
 import { LiveGuestsState } from '../entities/live.entity';
 import { ILiveRepository } from '../repositories/live.repository';
 
+/** A leave from a PK opponent this soon after the PK started is ignored. */
+const PK_JOIN_GRACE_MS = 15_000;
+
 export class LiveService {
   constructor(
     private readonly liveRepo: ILiveRepository,
@@ -75,10 +78,17 @@ export class LiveService {
     if (!this.liveRepo.listGuests || !this.liveRepo.removeMultiGuest) return;
     try {
       const current = await this.liveRepo.listGuests(roomId);
-      const hadSeat = [...current.requests, ...current.activeGuests].some(
-        (g) => g.userId === userId,
-      );
-      if (!hadSeat) return;
+      const seat = [...current.requests, ...current.activeGuests].find((g) => g.userId === userId);
+      if (!seat) return;
+      // A PK opponent who just joined: this "leave" comes from the screen they
+      // closed to join (it arrives late) and must not end the PK they started.
+      if (seat.kind === 'PK') {
+        const room = await this.liveRepo.getRoomById(roomId).catch(() => null);
+        const started = room?.pkBattle?.startedAt ? Date.parse(room.pkBattle.startedAt) : 0;
+        if (room?.pkBattle?.status === 'ACTIVE' && Date.now() - started < PK_JOIN_GRACE_MS) {
+          return;
+        }
+      }
       const guests = await this.liveRepo.removeMultiGuest(userId, roomId, userId);
       this.emitPrivateCall(roomId, guests);
       this.realtimePublisher?.emitToRoom?.(`live:${roomId}`, SocketEvents.LIVE_MULTI_GUEST_UPDATE, {

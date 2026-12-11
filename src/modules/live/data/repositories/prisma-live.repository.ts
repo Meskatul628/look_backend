@@ -276,14 +276,20 @@ export class PrismaLiveRepository implements ILiveRepository {
     const room = await this.prisma.liveRoom.findUnique({ where: { id: cleanRoomId } });
     if (!room) throw new NotFoundError('Live room not found');
 
-    const host = await this.prisma.user.findUnique({
-      where: { id: room.hostId },
-      select: { name: true, avatarUrl: true },
-    });
+    const [host, pkBattle] = await Promise.all([
+      this.prisma.user.findUnique({
+        where: { id: room.hostId },
+        select: { name: true, avatarUrl: true },
+      }),
+      room.activePkId
+        ? this.prisma.pkBattle.findUnique({ where: { id: room.activePkId } })
+        : Promise.resolve(null),
+    ]);
 
     return mapLiveRoom(room, {
       hostName: host?.name,
       hostAvatar: host?.avatarUrl ?? null,
+      pkBattle,
     });
   }
 
