@@ -65,6 +65,20 @@ export function errorHandler(err: unknown, req: Request, res: Response, _next: N
       return;
     }
 
+    if (err.code === 'P2034' || err.code === 'P2028') {
+      // Lost a race with another request on the same records.
+      res.status(409).json({
+        success: false,
+        error: {
+          code: ErrorCodes.CONFLICT,
+          message: 'Too many requests at once. Please try again.',
+          details: null,
+        },
+        requestId,
+      });
+      return;
+    }
+
     if (err.code === 'P2025') {
       res.status(404).json({
         success: false,
