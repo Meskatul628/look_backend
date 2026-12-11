@@ -28,6 +28,8 @@ async function bootstrap(): Promise<void> {
   const billingJob = startLiveGuestBillingJob(container.liveGuestBiller);
   // Presence is tracked in this process (the server runs as one process).
   const sweepJob = startLiveRoomSweepJob(container.liveRoomSweeper);
+  // PK battles: results the moment time is up (checked every 3 s).
+  const pkSweepJob = startLiveRoomSweepJob(container.pkSweeper, 3_000);
 
   server.listen(env.PORT, () => {
     logger.info(
@@ -47,6 +49,7 @@ async function bootstrap(): Promise<void> {
     cleanupJob.stop();
     billingJob.stop();
     sweepJob.stop();
+    pkSweepJob.stop();
     io.close();
     server.close(async () => {
       await Promise.all([container.close(), closeRateLimitRedis(), disconnectDatabase()]);

@@ -15,7 +15,7 @@ export function startLiveRoomSweepJob(sweeper: Sweeper, intervalMs = 15_000) {
     running = true;
     try {
       const res = await sweeper.sweep();
-      if (res.ended) logger.info(res, 'Ended lives whose host disconnected');
+      if (res.ended) logger.info(res, 'Live sweep ended rooms or PK battles');
     } catch (err) {
       logger.error({ err }, 'Live room sweep failed');
     } finally {

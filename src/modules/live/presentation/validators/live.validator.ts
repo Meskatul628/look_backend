@@ -18,6 +18,10 @@ export const togglePkSchema = z.object({
   opponentHostId: z.string().optional(),
 });
 
+export const pkAcceptSchema = z
+  .object({ callRate: z.number().int().min(1).max(100000).optional() })
+  .default({});
+
 export const guestTargetSchema = z.object({
   userId: z
     .string()

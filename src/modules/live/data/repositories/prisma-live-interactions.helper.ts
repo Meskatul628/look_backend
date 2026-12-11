@@ -57,6 +57,7 @@ export function mapLiveRoom(
           hostAPoints: options.pkBattle.hostAPoints,
           hostBPoints: options.pkBattle.hostBPoints,
           status: options.pkBattle.status,
+          startedAt: options.pkBattle.startedAt.toISOString(),
           endsAt: options.pkBattle.endsAt.toISOString(),
         }
       : null,
@@ -159,6 +160,9 @@ export async function requestRoomMultiGuest(
   }
   if (room.privateCallUserId) {
     throw new BadRequestError('The host is in a private call right now');
+  }
+  if (kind === 'MULTI' && room.isPkActive) {
+    throw new BadRequestError('A PK battle is running. Try again after it ends.');
   }
   // Only a private call is paid; joining Live Now as a guest is free.
   const rate = kind === 'SINGLE' ? Math.max(0, room.coinsPerMinute) : 0;

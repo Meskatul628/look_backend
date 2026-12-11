@@ -26,6 +26,7 @@ export interface LiveRoomEntity {
     hostAPoints: number;
     hostBPoints: number;
     status: string;
+    startedAt?: string;
     endsAt: string;
   } | null;
 }
