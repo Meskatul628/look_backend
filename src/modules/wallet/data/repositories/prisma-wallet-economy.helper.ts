@@ -137,6 +137,7 @@ export async function executeSendGift(
     return {
       transactionId: giftTx.id,
       senderName: sender.name,
+      senderAvatar: sender.avatarUrl ?? null,
       recipientName: recipient.name,
       giftId: gift.id,
       giftName: gift.name,
@@ -170,6 +171,7 @@ export async function executeSendGift(
       roomId,
       senderId,
       senderName: result.senderName,
+      senderAvatar: result.senderAvatar,
       // Who got it (the host or a Live Now guest).
       recipientId,
       recipientName: result.recipientName,
