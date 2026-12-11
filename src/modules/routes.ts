@@ -20,7 +20,10 @@ export function registerModuleRoutes(apiRouter: Router, container: AppContainer)
   );
   apiRouter.use('/auth', createAuthRoutes(container.controllers.auth));
   apiRouter.use('/hosts', createDiscoverRoutes(container.controllers.discover));
-  apiRouter.use('/live', createLiveRoutes(container.controllers.live));
+  apiRouter.use(
+    '/live',
+    createLiveRoutes(container.controllers.live, container.controllers.livePk),
+  );
   apiRouter.use('/media', createMediaRoutes(container.controllers.media));
   apiRouter.use('/ranking', createRankingRoutes(container.controllers.ranking));
   apiRouter.use('/invitation', createInvitationRoutes(container.controllers.invitation));

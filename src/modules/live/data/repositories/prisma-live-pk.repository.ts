@@ -1,0 +1,316 @@
+import { PkBattle, PrismaClient } from '@prisma/client';
+import { BadRequestError, ForbiddenError, NotFoundError } from '@core/errors/app-error';
+import { assertLiveObjectId } from './prisma-live-interactions.helper';
+
+/** How long a PK battle runs. */
+export const PK_DURATION_MS = 5 * 60 * 1000;
+/** How long an invite waits for an answer. */
+export const PK_INVITE_TTL_MS = 30 * 1000;
+
+export interface PkUserSummary {
+  id: string;
+  name: string;
+  avatarUrl: string | null;
+  level: number;
+}
+
+export interface PkEndResult {
+  pk: PkBattle;
+  roomId: string;
+  winnerId: string | null;
+}
+
+const userSelect = { id: true, name: true, avatarUrl: true, level: true } as const;
+
+function toSummary(u: {
+  id: string;
+  name: string;
+  avatarUrl: string | null;
+  level: number;
+}): PkUserSummary {
+  return { id: u.id, name: u.name, avatarUrl: u.avatarUrl ?? null, level: u.level };
+}
+
+/**
+ * PK battle between a live's host and one of their followers. The invited
+ * follower joins the host's live on camera (a guest seat of kind "PK"), so
+ * the video, tokens and Home cards work like Live Now guests.
+ */
+export class PrismaLivePkRepository {
+  constructor(private readonly prisma: PrismaClient) {}
+
+  /** People who follow [hostId] (candidates for a PK invite). */
+  async listFollowers(hostId: string, limit = 300): Promise<PkUserSummary[]> {
+    const cleanHostId = assertLiveObjectId(hostId, 'hostId');
+    const rows = await this.prisma.userFollow.findMany({
+      where: { followingId: cleanHostId },
+      select: { followerId: true },
+      orderBy: { createdAt: 'desc' },
+      take: limit,
+    });
+    if (rows.length === 0) return [];
+    const users = await this.prisma.user.findMany({
+      where: {
+        id: { in: rows.map((r) => r.followerId) },
+        OR: [{ isBanned: false }, { isBanned: null }, { isBanned: { isSet: false } }],
+      },
+      select: userSelect,
+    });
+    return users.map(toSummary);
+  }
+
+  /** Users who are hosting a live right now (busy, can't be invited). */
+  async listLiveHostIds(userIds: string[]): Promise<Set<string>> {
+    if (userIds.length === 0) return new Set();
+    const rooms = await this.prisma.liveRoom.findMany({
+      where: { status: 'LIVE', hostId: { in: userIds } },
+      select: { hostId: true },
+    });
+    return new Set(rooms.map((r) => r.hostId));
+  }
+
+  async invite(
+    hostId: string,
+    roomId: string,
+    targetId: string,
+  ): Promise<{ pk: PkBattle; host: PkUserSummary; target: PkUserSummary }> {
+    const cleanHostId = assertLiveObjectId(hostId, 'hostId');
+    const cleanRoomId = assertLiveObjectId(roomId, 'roomId');
+    const cleanTargetId = assertLiveObjectId(targetId, 'userId');
+    if (cleanHostId === cleanTargetId) throw new BadRequestError('You cannot invite yourself');
+
+    const room = await this.prisma.liveRoom.findUnique({ where: { id: cleanRoomId } });
+    if (!room) throw new NotFoundError('Live room not found');
+    if (room.hostId !== cleanHostId) throw new ForbiddenError('Only the host can start a PK');
+    if (room.status !== 'LIVE') throw new BadRequestError('Go live first to start a PK');
+    if (room.privateCallUserId) {
+      throw new BadRequestError('End the private call before starting a PK');
+    }
+    if (room.isPkActive) throw new BadRequestError('A PK battle is already running');
+
+    const [host, target, follows, targetLive] = await Promise.all([
+      this.prisma.user.findUnique({ where: { id: cleanHostId }, select: userSelect }),
+      this.prisma.user.findUnique({ where: { id: cleanTargetId }, select: userSelect }),
+      this.prisma.userFollow.findFirst({
+        where: { followerId: cleanTargetId, followingId: cleanHostId },
+        select: { id: true },
+      }),
+      this.prisma.liveRoom.findFirst({
+        where: { status: 'LIVE', hostId: cleanTargetId },
+        select: { id: true },
+      }),
+    ]);
+    if (!host || !target) throw new NotFoundError('User not found');
+    if (!follows) throw new BadRequestError('You can invite only your followers');
+    if (targetLive) throw new BadRequestError(`${target.name} is live right now`);
+
+    // One open invite per live: a new one replaces the old.
+    await this.prisma.pkBattle.updateMany({
+      where: { roomId: cleanRoomId, status: 'INVITED' },
+      data: { status: 'EXPIRED', endedAt: new Date() },
+    });
+    const pk = await this.prisma.pkBattle.create({
+      data: {
+        roomId: cleanRoomId,
+        hostAId: cleanHostId,
+        hostBId: cleanTargetId,
+        status: 'INVITED',
+        endsAt: new Date(Date.now() + PK_INVITE_TTL_MS),
+      },
+    });
+    return { pk, host: toSummary(host), target: toSummary(target) };
+  }
+
+  async accept(
+    userId: string,
+    pkId: string,
+    callRate?: number,
+  ): Promise<{ pk: PkBattle; removedGuestIds: string[] }> {
+    const cleanUserId = assertLiveObjectId(userId, 'userId');
+    const cleanPkId = assertLiveObjectId(pkId, 'pkId');
+    const pk = await this.prisma.pkBattle.findUnique({ where: { id: cleanPkId } });
+    if (!pk || pk.hostBId !== cleanUserId) throw new NotFoundError('PK invite not found');
+    if (pk.status !== 'INVITED' || pk.endsAt.getTime() < Date.now()) {
+      throw new BadRequestError('This PK invite has expired');
+    }
+    const room = await this.prisma.liveRoom.findUnique({ where: { id: pk.roomId } });
+    if (!room || room.status !== 'LIVE') throw new BadRequestError('This live has ended');
+    if (room.isPkActive) throw new BadRequestError('The host is already in a PK battle');
+    if (room.privateCallUserId) throw new BadRequestError('The host is in a private call');
+
+    // The PK takes the stage: other guests leave their seats.
+    const others = await this.prisma.multiGuestRequest.findMany({
+      where: { roomId: room.id, userId: { not: cleanUserId } },
+      select: { userId: true, status: true },
+    });
+    await this.prisma.multiGuestRequest.deleteMany({
+      where: { roomId: room.id, userId: { not: cleanUserId } },
+    });
+    await this.prisma.multiGuestRequest.upsert({
+      where: { roomId_userId: { roomId: room.id, userId: cleanUserId } },
+      update: { status: 'APPROVED', kind: 'PK', seatIndex: 0, paidUntil: null },
+      create: {
+        roomId: room.id,
+        userId: cleanUserId,
+        status: 'APPROVED',
+        kind: 'PK',
+        seatIndex: 0,
+      },
+    });
+
+    const now = new Date();
+    const started = await this.prisma.pkBattle.update({
+      where: { id: pk.id },
+      data: {
+        status: 'ACTIVE',
+        startedAt: now,
+        endsAt: new Date(now.getTime() + PK_DURATION_MS),
+        hostAPoints: 0,
+        hostBPoints: 0,
+      },
+    });
+    await this.prisma.liveRoom.update({
+      where: { id: room.id },
+      data: { isPkActive: true, activePkId: started.id },
+    });
+
+    // On camera means host (same rule as Live Now guests). Their price for
+    // private calls is what they picked when accepting.
+    const rate =
+      typeof callRate === 'number' && Number.isFinite(callRate)
+        ? Math.min(100_000, Math.max(1, Math.round(callRate)))
+        : undefined;
+    const me = await this.prisma.user.findUnique({
+      where: { id: cleanUserId },
+      select: { role: true },
+    });
+    await this.prisma.user.update({
+      where: { id: cleanUserId },
+      data: {
+        ...(me?.role === 'USER' ? { role: 'HOST' as const } : {}),
+        ...(rate !== undefined ? { callCoinsPerMinute: rate } : {}),
+      },
+    });
+
+    return {
+      pk: started,
+      removedGuestIds: others.filter((o) => o.status === 'APPROVED').map((o) => o.userId),
+    };
+  }
+
+  async decline(userId: string, pkId: string): Promise<PkBattle> {
+    const cleanUserId = assertLiveObjectId(userId, 'userId');
+    const cleanPkId = assertLiveObjectId(pkId, 'pkId');
+    const pk = await this.prisma.pkBattle.findUnique({ where: { id: cleanPkId } });
+    if (!pk || pk.hostBId !== cleanUserId) throw new NotFoundError('PK invite not found');
+    if (pk.status !== 'INVITED') return pk;
+    return this.prisma.pkBattle.update({
+      where: { id: pk.id },
+      data: { status: 'DECLINED', endedAt: new Date() },
+    });
+  }
+
+  /** The host or the PK opponent ends the PK early. */
+  async endByUser(userId: string, roomId: string): Promise<PkEndResult | null> {
+    const cleanUserId = assertLiveObjectId(userId, 'userId');
+    const cleanRoomId = assertLiveObjectId(roomId, 'roomId');
+    const room = await this.prisma.liveRoom.findUnique({ where: { id: cleanRoomId } });
+    if (!room) throw new NotFoundError('Live room not found');
+    const pk = room.activePkId
+      ? await this.prisma.pkBattle.findUnique({ where: { id: room.activePkId } })
+      : null;
+    if (!pk || pk.status !== 'ACTIVE') return null;
+    if (pk.hostAId !== cleanUserId && pk.hostBId !== cleanUserId) {
+      throw new ForbiddenError('Only the PK hosts can end it');
+    }
+    return this.finish(pk);
+  }
+
+  /**
+   * Ends PKs that are over: time is up, the live ended, or the opponent is
+   * no longer on camera. Also expires unanswered invites.
+   */
+  async reconcile(now = new Date()): Promise<{
+    ended: PkEndResult[];
+    expiredInvites: PkBattle[];
+  }> {
+    const expiredInvites: PkBattle[] = [];
+    const stale = await this.prisma.pkBattle.findMany({
+      where: { status: 'INVITED', endsAt: { lt: now } },
+      take: 100,
+    });
+    for (const pk of stale) {
+      const res = await this.prisma.pkBattle.updateMany({
+        where: { id: pk.id, status: 'INVITED' },
+        data: { status: 'EXPIRED', endedAt: now },
+      });
+      if (res.count > 0) expiredInvites.push(pk);
+    }
+
+    const ended: PkEndResult[] = [];
+    const active = await this.prisma.pkBattle.findMany({
+      where: { status: 'ACTIVE' },
+      take: 200,
+    });
+    for (const pk of active) {
+      let over = pk.endsAt.getTime() <= now.getTime();
+      if (!over) {
+        const [room, seat] = await Promise.all([
+          this.prisma.liveRoom.findUnique({
+            where: { id: pk.roomId },
+            select: { status: true, activePkId: true },
+          }),
+          this.prisma.multiGuestRequest.findUnique({
+            where: { roomId_userId: { roomId: pk.roomId, userId: pk.hostBId } },
+            select: { status: true },
+          }),
+        ]);
+        over =
+          !room ||
+          room.status !== 'LIVE' ||
+          room.activePkId !== pk.id ||
+          seat?.status !== 'APPROVED';
+      }
+      if (!over) continue;
+      const res = await this.finish(pk, now);
+      if (res) ended.push(res);
+    }
+    return { ended, expiredInvites };
+  }
+
+  private async finish(pk: PkBattle, now = new Date()): Promise<PkEndResult | null> {
+    const winnerId =
+      pk.hostAPoints === pk.hostBPoints
+        ? null
+        : pk.hostAPoints > pk.hostBPoints
+          ? pk.hostAId
+          : pk.hostBId;
+    const res = await this.prisma.pkBattle.updateMany({
+      where: { id: pk.id, status: 'ACTIVE' },
+      data: { status: 'ENDED', endedAt: now, winnerId },
+    });
+    if (res.count === 0) return null; // someone else ended it
+    await this.prisma.liveRoom.updateMany({
+      where: { id: pk.roomId, activePkId: pk.id },
+      data: { isPkActive: false, activePkId: null },
+    });
+    // The opponent leaves the stage.
+    await this.prisma.multiGuestRequest.deleteMany({
+      where: { roomId: pk.roomId, userId: pk.hostBId, kind: 'PK' },
+    });
+    const done = await this.prisma.pkBattle.findUnique({ where: { id: pk.id } });
+    return { pk: done ?? pk, roomId: pk.roomId, winnerId };
+  }
+
+  async getPk(pkId: string): Promise<PkBattle | null> {
+    return this.prisma.pkBattle.findUnique({ where: { id: pkId } });
+  }
+
+  async getUsers(ids: string[]): Promise<Map<string, PkUserSummary>> {
+    const users = await this.prisma.user.findMany({
+      where: { id: { in: ids } },
+      select: userSelect,
+    });
+    return new Map(users.map((u) => [u.id, toSummary(u)]));
+  }
+}

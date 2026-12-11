@@ -3,15 +3,17 @@ import { authMiddleware } from '@core/middleware/auth.middleware';
 import { validateRequest } from '@core/middleware/validate.middleware';
 import { asyncHandler } from '@core/utils/async-handler';
 import { objectIdParamSchema, paginationQuerySchema } from '@core/validators/common.validator';
+import { LivePkController } from '../controllers/live-pk.controller';
 import { LiveController } from '../controllers/live.controller';
 import {
   createRoomSchema,
   guestTargetSchema,
   multiGuestRequestSchema,
+  pkAcceptSchema,
   togglePkSchema,
 } from '../validators/live.validator';
 
-export function createLiveRoutes(controller: LiveController): Router {
+export function createLiveRoutes(controller: LiveController, pk?: LivePkController): Router {
   const router = Router();
   router.use(authMiddleware);
 
@@ -54,6 +56,30 @@ export function createLiveRoutes(controller: LiveController): Router {
     validateRequest({ params: roomParams, body: togglePkSchema }),
     asyncHandler(controller.togglePk),
   );
+  if (pk) {
+    // PK battle with a follower.
+    router.get('/pk/candidates', asyncHandler(pk.listCandidates));
+    router.post(
+      '/rooms/:roomId/pk/invite',
+      validateRequest({ params: roomParams, body: guestTargetSchema }),
+      asyncHandler(pk.invite),
+    );
+    router.post(
+      '/rooms/:roomId/pk/end',
+      validateRequest({ params: roomParams }),
+      asyncHandler(pk.end),
+    );
+    router.post(
+      '/pk/:pkId/accept',
+      validateRequest({ params: objectIdParamSchema('pkId'), body: pkAcceptSchema }),
+      asyncHandler(pk.accept),
+    );
+    router.post(
+      '/pk/:pkId/decline',
+      validateRequest({ params: objectIdParamSchema('pkId') }),
+      asyncHandler(pk.decline),
+    );
+  }
   router.post(
     '/rooms/:roomId/multi-guest/request',
     validateRequest({ params: roomParams, body: multiGuestRequestSchema }),

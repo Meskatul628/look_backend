@@ -25,6 +25,10 @@ export const SocketEvents = {
   LIVE_GIFT_BROADCAST: 'live:gift_broadcast',
   LIVE_VIEWER_COUNT: 'live:viewer_count',
   LIVE_PK_UPDATE: 'live:pk_update',
+  /** To a follower: a host invites them to a PK battle. */
+  LIVE_PK_INVITE: 'live:pk_invite',
+  /** To the inviting host: accepted / declined / expired. */
+  LIVE_PK_INVITE_RESULT: 'live:pk_invite_result',
   LIVE_MULTI_GUEST_UPDATE: 'live:multi_guest_update',
   LIVE_ROOMS_UPDATED: 'live:rooms_updated',
   LIVE_GUEST_BILLING: 'live:guest_billing',

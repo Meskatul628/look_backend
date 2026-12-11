@@ -39,9 +39,16 @@ model PkBattle {
   hostBId     String   @db.ObjectId
   hostAPoints Int      @default(0)
   hostBPoints Int      @default(0)
+  /// INVITED -> ACTIVE -> ENDED, or DECLINED / EXPIRED.
   status      String   @default("ACTIVE")
   startedAt   DateTime @default(now())
   endsAt      DateTime
+  /// Who won (null = draw or not finished).
+  winnerId    String?   @db.ObjectId
+  endedAt     DateTime?
+
+  @@index([roomId, status])
+  @@index([status, endsAt])
 }
 
 model MultiGuestRequest {

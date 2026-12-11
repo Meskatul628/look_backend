@@ -15,6 +15,9 @@ import { InvitationController } from '@modules/invitation/presentation/controlle
 import { PrismaLiveRepository } from '@modules/live/data/repositories/prisma-live.repository';
 import { LiveService } from '@modules/live/domain/services/live.service';
 import { LiveController } from '@modules/live/presentation/controllers/live.controller';
+import { LivePkController } from '@modules/live/presentation/controllers/live-pk.controller';
+import { PrismaLivePkRepository } from '@modules/live/data/repositories/prisma-live-pk.repository';
+import { LivePkService } from '@modules/live/domain/services/live-pk.service';
 import { PrismaMediaRepository } from '@modules/media/data/repositories/prisma-media.repository';
 import { MediaService } from '@modules/media/domain/services/media.service';
 import { MediaController } from '@modules/media/presentation/controllers/media.controller';
@@ -84,6 +87,8 @@ export interface AppContainer {
   liveGuestBiller: { billDueGuests: (now?: Date) => Promise<{ charged: number; removed: number }> };
   /** Ends lives whose host app is no longer connected. */
   liveRoomSweeper: { sweep: () => Promise<{ ended: number }> };
+  /** Ends PK battles that are over (time up, opponent left, live ended). */
+  pkSweeper: { sweep: () => Promise<{ ended: number }> };
   checkDatabaseHealth: () => Promise<boolean>;
   loadAccountStatus: AccountStatusLoader;
   close: () => Promise<void>;
@@ -93,6 +98,7 @@ export interface AppContainer {
     user: UserController;
     discover: DiscoverController;
     live: LiveController;
+    livePk: LivePkController;
     wallet: WalletController;
     media: MediaController;
     message: MessageController;
@@ -177,6 +183,12 @@ export function createContainer(overrides: ContainerOverrides = {}): AppContaine
   const discoverRepo = new PrismaDiscoverRepository(db);
   const liveRepo = new PrismaLiveRepository(db);
   const liveService = new LiveService(liveRepo, liveTokenProvider, realtimePublisher);
+  const livePkService = new LivePkService(
+    new PrismaLivePkRepository(db),
+    liveRepo,
+    (id) => presenceTracker.isUserOnline(id),
+    realtimePublisher,
+  );
   const walletRepo = new PrismaWalletRepository(db, realtimePublisher);
   const mediaRepo = new PrismaMediaRepository(db, storageProvider);
   const messageRepo = new PrismaMessageRepository(
@@ -264,6 +276,7 @@ export function createContainer(overrides: ContainerOverrides = {}): AppContaine
     liveRoomSweeper: {
       sweep: () => liveService.endAbandonedRooms((id) => presenceTracker.isUserOnline(id), 15_000),
     },
+    pkSweeper: { sweep: () => livePkService.sweep() },
     checkDatabaseHealth: overrides.checkDatabaseHealth ?? defaultCheckDatabaseHealth,
     loadAccountStatus,
     close: async () => {
@@ -278,6 +291,7 @@ export function createContainer(overrides: ContainerOverrides = {}): AppContaine
       user: new UserController(new UserService(userRepo)),
       discover: new DiscoverController(new DiscoverService(discoverRepo)),
       live: new LiveController(liveService),
+      livePk: new LivePkController(livePkService),
       wallet: new WalletController(new WalletService(walletRepo)),
       media: new MediaController(new MediaService(mediaRepo)),
       message: new MessageController(messageService),

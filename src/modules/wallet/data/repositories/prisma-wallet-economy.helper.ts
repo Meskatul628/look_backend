@@ -190,12 +190,22 @@ export async function executeSendGift(
       .findUnique({ where: { id: roomId }, select: { isPkActive: true, activePkId: true } })
       .catch(() => null);
     if (room?.isPkActive && room.activePkId) {
-      const updatedPk = await prisma.pkBattle
-        .update({
-          where: { id: room.activePkId },
-          data: { hostAPoints: { increment: result.totalCoins * 10 } },
-        })
+      // PK points: the diamonds go to the side of whoever got the gift.
+      const current = await prisma.pkBattle
+        .findUnique({ where: { id: room.activePkId } })
         .catch(() => null);
+      const toB = current?.hostBId === recipientId;
+      const updatedPk =
+        current?.status === 'ACTIVE'
+          ? await prisma.pkBattle
+              .update({
+                where: { id: room.activePkId },
+                data: toB
+                  ? { hostBPoints: { increment: result.totalCoins } }
+                  : { hostAPoints: { increment: result.totalCoins } },
+              })
+              .catch(() => null)
+          : null;
       if (updatedPk) {
         realtimePublisher?.emitToRoom?.(`live:${roomId}`, SocketEvents.LIVE_PK_UPDATE, {
           roomId,
@@ -207,6 +217,7 @@ export async function executeSendGift(
             hostAPoints: updatedPk.hostAPoints,
             hostBPoints: updatedPk.hostBPoints,
             status: updatedPk.status,
+            startedAt: updatedPk.startedAt.toISOString(),
             endsAt: updatedPk.endsAt.toISOString(),
           },
         });
