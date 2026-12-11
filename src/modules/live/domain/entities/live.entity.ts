@@ -28,6 +28,7 @@ export interface LiveRoomEntity {
     status: string;
     startedAt?: string;
     endsAt: string;
+    serverNow?: string;
   } | null;
 }
 

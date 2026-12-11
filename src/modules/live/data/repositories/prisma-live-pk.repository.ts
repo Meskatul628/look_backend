@@ -2,8 +2,13 @@ import { PkBattle, PrismaClient } from '@prisma/client';
 import { BadRequestError, ForbiddenError, NotFoundError } from '@core/errors/app-error';
 import { assertLiveObjectId } from './prisma-live-interactions.helper';
 
-/** How long a PK battle runs. */
+/** Default PK length when the host does not pick one. */
 export const PK_DURATION_MS = 5 * 60 * 1000;
+/** "Ready 3 2 1" before the clock starts. */
+export const PK_COUNTDOWN_MS = 4_000;
+/** Lengths the host can pick, in minutes. */
+export const PK_MIN_MINUTES = 1;
+export const PK_MAX_MINUTES = 30;
 /** How long an invite waits for an answer. */
 export const PK_INVITE_TTL_MS = 30 * 1000;
 
@@ -18,6 +23,8 @@ export interface PkEndResult {
   pk: PkBattle;
   roomId: string;
   winnerId: string | null;
+  /** False when the PK ended before the clock started (no result to show). */
+  started: boolean;
 }
 
 const userSelect = { id: true, name: true, avatarUrl: true, level: true } as const;
@@ -158,13 +165,14 @@ export class PrismaLivePkRepository {
       },
     });
 
+    // On stage, but the clock waits for the host to pick the PK length.
     const now = new Date();
     const started = await this.prisma.pkBattle.update({
       where: { id: pk.id },
       data: {
-        status: 'ACTIVE',
+        status: 'READY',
         startedAt: now,
-        endsAt: new Date(now.getTime() + PK_DURATION_MS),
+        endsAt: now,
         hostAPoints: 0,
         hostBPoints: 0,
       },
@@ -198,6 +206,39 @@ export class PrismaLivePkRepository {
     };
   }
 
+  /**
+   * The host picks the PK length: after a short "Ready 3 2 1" the clock runs
+   * for [minutes]. Points count from the moment it starts.
+   */
+  async start(hostId: string, roomId: string, minutes: number): Promise<PkBattle> {
+    const cleanHostId = assertLiveObjectId(hostId, 'hostId');
+    const cleanRoomId = assertLiveObjectId(roomId, 'roomId');
+    const room = await this.prisma.liveRoom.findUnique({ where: { id: cleanRoomId } });
+    if (!room) throw new NotFoundError('Live room not found');
+    if (room.hostId !== cleanHostId) throw new ForbiddenError('Only the host can start the PK');
+    const pk = room.activePkId
+      ? await this.prisma.pkBattle.findUnique({ where: { id: room.activePkId } })
+      : null;
+    if (!pk || pk.status !== 'READY') {
+      throw new BadRequestError('Wait for your opponent to join first');
+    }
+    const mins = Math.min(PK_MAX_MINUTES, Math.max(PK_MIN_MINUTES, Math.round(minutes)));
+    const startAt = new Date(Date.now() + PK_COUNTDOWN_MS);
+    const res = await this.prisma.pkBattle.updateMany({
+      where: { id: pk.id, status: 'READY' },
+      data: {
+        status: 'ACTIVE',
+        startedAt: startAt,
+        endsAt: new Date(startAt.getTime() + mins * 60_000),
+        hostAPoints: 0,
+        hostBPoints: 0,
+      },
+    });
+    if (res.count === 0) throw new BadRequestError('The PK has already started');
+    const updated = await this.prisma.pkBattle.findUnique({ where: { id: pk.id } });
+    return updated ?? pk;
+  }
+
   async decline(userId: string, pkId: string): Promise<PkBattle> {
     const cleanUserId = assertLiveObjectId(userId, 'userId');
     const cleanPkId = assertLiveObjectId(pkId, 'pkId');
@@ -219,7 +260,7 @@ export class PrismaLivePkRepository {
     const pk = room.activePkId
       ? await this.prisma.pkBattle.findUnique({ where: { id: room.activePkId } })
       : null;
-    if (!pk || pk.status !== 'ACTIVE') return null;
+    if (!pk || (pk.status !== 'ACTIVE' && pk.status !== 'READY')) return null;
     if (pk.hostAId !== cleanUserId && pk.hostBId !== cleanUserId) {
       throw new ForbiddenError('Only the PK hosts can end it');
     }
@@ -249,11 +290,12 @@ export class PrismaLivePkRepository {
 
     const ended: PkEndResult[] = [];
     const active = await this.prisma.pkBattle.findMany({
-      where: { status: 'ACTIVE' },
+      where: { status: { in: ['ACTIVE', 'READY'] } },
       take: 200,
     });
     for (const pk of active) {
-      let over = pk.endsAt.getTime() <= now.getTime();
+      // READY waits for the host to pick the length: no clock yet.
+      let over = pk.status === 'ACTIVE' && pk.endsAt.getTime() <= now.getTime();
       if (!over) {
         const [room, seat] = await Promise.all([
           this.prisma.liveRoom.findUnique({
@@ -286,8 +328,8 @@ export class PrismaLivePkRepository {
           ? pk.hostAId
           : pk.hostBId;
     const res = await this.prisma.pkBattle.updateMany({
-      where: { id: pk.id, status: 'ACTIVE' },
-      data: { status: 'ENDED', endedAt: now, winnerId },
+      where: { id: pk.id, status: pk.status },
+      data: { status: 'ENDED', endedAt: now, winnerId: pk.status === 'ACTIVE' ? winnerId : null },
     });
     if (res.count === 0) return null; // someone else ended it
     await this.prisma.liveRoom.updateMany({
@@ -299,7 +341,12 @@ export class PrismaLivePkRepository {
       where: { roomId: pk.roomId, userId: pk.hostBId, kind: 'PK' },
     });
     const done = await this.prisma.pkBattle.findUnique({ where: { id: pk.id } });
-    return { pk: done ?? pk, roomId: pk.roomId, winnerId };
+    return {
+      pk: done ?? pk,
+      roomId: pk.roomId,
+      winnerId: pk.status === 'ACTIVE' ? winnerId : null,
+      started: pk.status === 'ACTIVE',
+    };
   }
 
   async getPk(pkId: string): Promise<PkBattle | null> {

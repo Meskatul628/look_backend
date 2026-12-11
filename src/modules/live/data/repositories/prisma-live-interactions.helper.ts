@@ -59,6 +59,7 @@ export function mapLiveRoom(
           status: options.pkBattle.status,
           startedAt: options.pkBattle.startedAt.toISOString(),
           endsAt: options.pkBattle.endsAt.toISOString(),
+          serverNow: new Date().toISOString(),
         }
       : null,
   };

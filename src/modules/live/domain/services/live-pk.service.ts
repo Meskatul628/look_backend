@@ -66,6 +66,19 @@ export class LivePkService {
     return { roomId: pk.roomId, pkBattle: payload };
   }
 
+  /** The host picks the length; everyone sees "Ready 3 2 1", then the clock. */
+  async start(hostId: string, roomId: string, minutes: number) {
+    const pk = await this.pkRepo.start(hostId, roomId, minutes);
+    const payload = await this.pkPayload(pk);
+    this.realtime?.emitToRoom?.(`live:${roomId}`, SocketEvents.LIVE_PK_UPDATE, {
+      roomId,
+      isPkActive: true,
+      pkBattle: payload,
+      countdownMs: Math.max(0, pk.startedAt.getTime() - Date.now()),
+    });
+    return { pkBattle: payload };
+  }
+
   async decline(userId: string, pkId: string) {
     const pk = await this.pkRepo.decline(userId, pkId);
     const users = await this.pkRepo.getUsers([userId]);
@@ -88,7 +101,10 @@ export class LivePkService {
   async sweep(now = new Date()): Promise<{ ended: number }> {
     const { ended, expiredInvites } = await this.pkRepo.reconcile(now);
     for (const res of ended) {
-      await this.announceEnd(res, res.pk.endsAt.getTime() <= now.getTime() ? 'time' : 'left');
+      await this.announceEnd(
+        res,
+        res.started && res.pk.endsAt.getTime() <= now.getTime() ? 'time' : 'left',
+      );
     }
     for (const pk of expiredInvites) {
       this.realtime?.emitToUser(pk.hostAId, SocketEvents.LIVE_PK_INVITE_RESULT, {
@@ -111,11 +127,8 @@ export class LivePkService {
       roomId: res.roomId,
       isPkActive: false,
       pkBattle: null,
-      result: {
-        ...payload,
-        winnerId: res.winnerId,
-        reason,
-      },
+      // Before the clock started there is no winner to show.
+      result: res.started ? { ...payload, winnerId: res.winnerId, reason } : null,
     });
     await this.emitGuests(res.roomId, res.pk.hostBId, 'pk_ended');
     this.realtime?.broadcast(SocketEvents.LIVE_ROOMS_UPDATED, {
@@ -152,6 +165,8 @@ export class LivePkService {
       status: pk.status,
       startedAt: pk.startedAt.toISOString(),
       endsAt: pk.endsAt.toISOString(),
+      // Lets phones with a wrong clock still show the right time left.
+      serverNow: new Date().toISOString(),
       hostA: users.get(pk.hostAId) ?? null,
       hostB: users.get(pk.hostBId) ?? null,
     };

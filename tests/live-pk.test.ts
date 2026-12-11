@@ -33,7 +33,12 @@ function setup(online: string[]) {
       host: user(A, 'Ann'),
       target: user(B, 'Bee'),
     }),
-    accept: vi.fn().mockResolvedValue({ pk: pk(), removedGuestIds: [] }),
+    accept: vi.fn().mockResolvedValue({ pk: pk({ status: 'READY' }), removedGuestIds: [] }),
+    start: vi
+      .fn()
+      .mockImplementation(async () =>
+        pk({ startedAt: new Date(Date.now() + 4000), endsAt: new Date(Date.now() + 184000) }),
+      ),
     reconcile: vi.fn(),
     getUsers: vi.fn().mockResolvedValue(
       new Map([
@@ -96,7 +101,9 @@ describe('LivePkService', () => {
   it('sweep announces the winner when time is up', async () => {
     const { svc, repo, rt } = setup([A, B]);
     (repo.reconcile as ReturnType<typeof vi.fn>).mockResolvedValue({
-      ended: [{ pk: pk({ status: 'ENDED', hostAPoints: 50 }), roomId: ROOM, winnerId: A }],
+      ended: [
+        { pk: pk({ status: 'ENDED', hostAPoints: 50 }), roomId: ROOM, winnerId: A, started: true },
+      ],
       expiredInvites: [],
     });
     const res = await svc.sweep(new Date('2026-12-11T10:06:00Z'));
@@ -109,5 +116,13 @@ describe('LivePkService', () => {
         result: expect.objectContaining({ winnerId: A, reason: 'time' }),
       }),
     );
+  });
+
+  it('host start sends the countdown to the room', async () => {
+    const { svc, rt } = setup([A, B]);
+    await svc.start(A, ROOM, 3);
+    const call = rt.emitToRoom.mock.calls.find((c) => c[1] === 'live:pk_update');
+    expect(call?.[2]).toMatchObject({ isPkActive: true });
+    expect((call?.[2] as { countdownMs: number }).countdownMs).toBeGreaterThan(3000);
   });
 });

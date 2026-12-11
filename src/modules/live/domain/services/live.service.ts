@@ -85,7 +85,11 @@ export class LiveService {
       if (seat.kind === 'PK') {
         const room = await this.liveRepo.getRoomById(roomId).catch(() => null);
         const started = room?.pkBattle?.startedAt ? Date.parse(room.pkBattle.startedAt) : 0;
-        if (room?.pkBattle?.status === 'ACTIVE' && Date.now() - started < PK_JOIN_GRACE_MS) {
+        const status = room?.pkBattle?.status;
+        if (
+          (status === 'ACTIVE' || status === 'READY') &&
+          Date.now() - started < PK_JOIN_GRACE_MS
+        ) {
           return;
         }
       }

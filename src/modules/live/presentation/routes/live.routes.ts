@@ -10,6 +10,7 @@ import {
   guestTargetSchema,
   multiGuestRequestSchema,
   pkAcceptSchema,
+  pkStartSchema,
   togglePkSchema,
 } from '../validators/live.validator';
 
@@ -63,6 +64,11 @@ export function createLiveRoutes(controller: LiveController, pk?: LivePkControll
       '/rooms/:roomId/pk/invite',
       validateRequest({ params: roomParams, body: guestTargetSchema }),
       asyncHandler(pk.invite),
+    );
+    router.post(
+      '/rooms/:roomId/pk/start',
+      validateRequest({ params: roomParams, body: pkStartSchema }),
+      asyncHandler(pk.start),
     );
     router.post(
       '/rooms/:roomId/pk/end',
