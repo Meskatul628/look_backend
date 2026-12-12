@@ -108,7 +108,12 @@ export function errorHandler(err: unknown, req: Request, res: Response, _next: N
         env.NODE_ENV === 'production'
           ? 'Internal server error'
           : ((err as Error)?.message ?? 'Internal server error'),
-      details: null,
+      // A short, safe hint (error kind / database code, never the message)
+      // so a screenshot is enough to find the cause in the logs.
+      details: {
+        type: (err as Error)?.name ?? 'Error',
+        ...(err instanceof Prisma.PrismaClientKnownRequestError ? { dbCode: err.code } : {}),
+      },
     },
     requestId,
   });

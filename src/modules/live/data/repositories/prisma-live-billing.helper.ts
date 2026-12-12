@@ -1,5 +1,6 @@
 import { PrismaClient } from '@prisma/client';
 import { EconomyConstants } from '@core/constants/economy';
+import { runTxWithRetry } from '@core/utils/prisma-tx';
 
 /** Length of one billed period for Live Now guests. */
 export const GUEST_BILLING_PERIOD_MS = 60_000;
@@ -76,7 +77,8 @@ export async function chargeGuestMinute(
   }
 
   try {
-    return await prisma.$transaction(async (tx) => {
+    // Retries if another write (a gift, the billing tick) hits the same wallet.
+    return await runTxWithRetry(prisma, async (tx) => {
       const paid = await tx.wallet.updateMany({
         where: { userId: guestId, diamonds: { gte: rate } },
         data: { diamonds: { decrement: rate } },
