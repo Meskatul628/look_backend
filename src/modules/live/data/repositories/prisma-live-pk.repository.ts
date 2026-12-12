@@ -11,6 +11,8 @@ export const PK_MIN_MINUTES = 1;
 export const PK_MAX_MINUTES = 30;
 /** How long an invite waits for an answer. */
 export const PK_INVITE_TTL_MS = 30 * 1000;
+/** Extra time after the popup closes for the accept to arrive. */
+const PK_ACCEPT_SLACK_MS = 15 * 1000;
 
 export interface PkUserSummary {
   id: string;
@@ -25,6 +27,8 @@ export interface PkEndResult {
   winnerId: string | null;
   /** False when the PK ended before the clock started (no result to show). */
   started: boolean;
+  /** time, host_ended, opponent_ended, opponent_left, live_ended, replaced. */
+  reason: string;
 }
 
 const userSelect = { id: true, name: true, avatarUrl: true, level: true } as const;
@@ -137,7 +141,8 @@ export class PrismaLivePkRepository {
     const cleanPkId = assertLiveObjectId(pkId, 'pkId');
     const pk = await this.prisma.pkBattle.findUnique({ where: { id: cleanPkId } });
     if (!pk || pk.hostBId !== cleanUserId) throw new NotFoundError('PK invite not found');
-    if (pk.status !== 'INVITED' || pk.endsAt.getTime() < Date.now()) {
+    // A little slack: the app closes the screen it was on before accepting.
+    if (pk.status !== 'INVITED' || pk.endsAt.getTime() + PK_ACCEPT_SLACK_MS < Date.now()) {
       throw new BadRequestError('This PK invite has expired');
     }
     const room = await this.prisma.liveRoom.findUnique({ where: { id: pk.roomId } });
@@ -165,6 +170,12 @@ export class PrismaLivePkRepository {
       },
     });
 
+    // The room points at this PK before the PK turns READY, so the sweep
+    // never sees a READY PK that its room does not know yet.
+    await this.prisma.liveRoom.update({
+      where: { id: room.id },
+      data: { isPkActive: true, activePkId: pk.id },
+    });
     // On stage, but the clock waits for the host to pick the PK length.
     const now = new Date();
     const started = await this.prisma.pkBattle.update({
@@ -176,10 +187,6 @@ export class PrismaLivePkRepository {
         hostAPoints: 0,
         hostBPoints: 0,
       },
-    });
-    await this.prisma.liveRoom.update({
-      where: { id: room.id },
-      data: { isPkActive: true, activePkId: started.id },
     });
 
     // On camera means host (same rule as Live Now guests). Their price for
@@ -264,7 +271,11 @@ export class PrismaLivePkRepository {
     if (pk.hostAId !== cleanUserId && pk.hostBId !== cleanUserId) {
       throw new ForbiddenError('Only the PK hosts can end it');
     }
-    return this.finish(pk);
+    return this.finish(
+      pk,
+      new Date(),
+      pk.hostAId === cleanUserId ? 'host_ended' : 'opponent_ended',
+    );
   }
 
   /**
@@ -277,7 +288,7 @@ export class PrismaLivePkRepository {
   }> {
     const expiredInvites: PkBattle[] = [];
     const stale = await this.prisma.pkBattle.findMany({
-      where: { status: 'INVITED', endsAt: { lt: now } },
+      where: { status: 'INVITED', endsAt: { lt: new Date(now.getTime() - PK_ACCEPT_SLACK_MS) } },
       take: 100,
     });
     for (const pk of stale) {
@@ -295,8 +306,9 @@ export class PrismaLivePkRepository {
     });
     for (const pk of active) {
       // READY waits for the host to pick the length: no clock yet.
-      let over = pk.status === 'ACTIVE' && pk.endsAt.getTime() <= now.getTime();
-      if (!over) {
+      let reason: string | null =
+        pk.status === 'ACTIVE' && pk.endsAt.getTime() <= now.getTime() ? 'time' : null;
+      if (!reason) {
         const [room, seat] = await Promise.all([
           this.prisma.liveRoom.findUnique({
             where: { id: pk.roomId },
@@ -307,20 +319,27 @@ export class PrismaLivePkRepository {
             select: { status: true },
           }),
         ]);
-        over =
-          !room ||
-          room.status !== 'LIVE' ||
-          room.activePkId !== pk.id ||
-          seat?.status !== 'APPROVED';
+        reason =
+          !room || room.status !== 'LIVE'
+            ? 'live_ended'
+            : room.activePkId !== pk.id
+              ? 'replaced'
+              : seat?.status !== 'APPROVED'
+                ? 'opponent_left'
+                : null;
       }
-      if (!over) continue;
-      const res = await this.finish(pk, now);
+      if (!reason) continue;
+      const res = await this.finish(pk, now, reason);
       if (res) ended.push(res);
     }
     return { ended, expiredInvites };
   }
 
-  private async finish(pk: PkBattle, now = new Date()): Promise<PkEndResult | null> {
+  private async finish(
+    pk: PkBattle,
+    now = new Date(),
+    reason = 'ended',
+  ): Promise<PkEndResult | null> {
     const winnerId =
       pk.hostAPoints === pk.hostBPoints
         ? null
@@ -329,7 +348,12 @@ export class PrismaLivePkRepository {
           : pk.hostBId;
     const res = await this.prisma.pkBattle.updateMany({
       where: { id: pk.id, status: pk.status },
-      data: { status: 'ENDED', endedAt: now, winnerId: pk.status === 'ACTIVE' ? winnerId : null },
+      data: {
+        status: 'ENDED',
+        endedAt: now,
+        endReason: reason,
+        winnerId: pk.status === 'ACTIVE' ? winnerId : null,
+      },
     });
     if (res.count === 0) return null; // someone else ended it
     await this.prisma.liveRoom.updateMany({
@@ -346,6 +370,7 @@ export class PrismaLivePkRepository {
       roomId: pk.roomId,
       winnerId: pk.status === 'ACTIVE' ? winnerId : null,
       started: pk.status === 'ACTIVE',
+      reason,
     };
   }
 
