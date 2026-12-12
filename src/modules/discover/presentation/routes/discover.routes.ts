@@ -13,6 +13,7 @@ const discoverQuerySchema = z
     search: z.string().trim().max(100).optional(),
     page: z.coerce.number().int().min(1).optional(),
     limit: z.coerce.number().int().min(1).max(50).optional(),
+    seed: z.coerce.number().int().min(0).optional(),
   })
   .passthrough();
 

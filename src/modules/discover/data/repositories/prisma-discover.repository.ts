@@ -271,6 +271,12 @@ export class PrismaDiscoverRepository implements IDiscoverRepository {
       }
     }
 
+    // A new seed (the app sends one per refresh) gives a new order, so the
+    // same host is not always first; pages of one seed stay in step.
+    if (typeof input.seed === 'number' && Number.isFinite(input.seed)) {
+      shuffleSeeded(combined, input.seed);
+    }
+
     // Home lists only hosts who are live right now (idle hosts are not shown).
     const start = (safePage - 1) * safeLimit;
     const total = combined.length;
@@ -323,5 +329,21 @@ export class PrismaDiscoverRepository implements IDiscoverRepository {
       viewerCount: activeRoom?.viewerCount ?? 0,
       image: host.avatarUrl,
     };
+  }
+}
+
+/** Fisher-Yates with a small seeded random (mulberry32). */
+function shuffleSeeded<T>(list: T[], seed: number): void {
+  let a = Math.floor(seed) >>> 0;
+  const rand = () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  for (let i = list.length - 1; i > 0; i--) {
+    const j = Math.floor(rand() * (i + 1));
+    [list[i], list[j]] = [list[j], list[i]];
   }
 }
