@@ -101,6 +101,7 @@ describe('LivePkService', () => {
   it('sweep announces the winner when time is up', async () => {
     const { svc, repo, rt } = setup([A, B]);
     (repo.reconcile as ReturnType<typeof vi.fn>).mockResolvedValue({
+      rounds: [],
       ended: [
         {
           pk: pk({ status: 'ENDED', hostAPoints: 50 }),
@@ -120,6 +121,32 @@ describe('LivePkService', () => {
       expect.objectContaining({
         isPkActive: false,
         result: expect.objectContaining({ winnerId: A, reason: 'time' }),
+      }),
+    );
+  });
+
+  it('time up keeps the two on stage (READY) and shows the result', async () => {
+    const { svc, repo, rt } = setup([A, B]);
+    (repo.reconcile as ReturnType<typeof vi.fn>).mockResolvedValue({
+      rounds: [
+        {
+          pk: pk({ status: 'READY', hostBPoints: 9 }),
+          roomId: ROOM,
+          winnerId: B,
+          started: true,
+          reason: 'time',
+        },
+      ],
+      ended: [],
+      expiredInvites: [],
+    });
+    await svc.sweep();
+    expect(rt.emitToRoom).toHaveBeenCalledWith(
+      `live:${ROOM}`,
+      'live:pk_update',
+      expect.objectContaining({
+        isPkActive: true,
+        result: expect.objectContaining({ winnerId: B }),
       }),
     );
   });

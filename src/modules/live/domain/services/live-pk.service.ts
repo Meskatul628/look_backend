@@ -99,7 +99,17 @@ export class LivePkService {
 
   /** Time-outs, left opponents, ended lives, unanswered invites. */
   async sweep(now = new Date()): Promise<{ ended: number }> {
-    const { ended, expiredInvites } = await this.pkRepo.reconcile(now);
+    const { ended, rounds, expiredInvites } = await this.pkRepo.reconcile(now);
+    for (const res of rounds) {
+      // Round over: winner popup, the PK stays (READY) for a rematch.
+      const payload = await this.pkPayload(res.pk);
+      this.realtime?.emitToRoom?.(`live:${res.roomId}`, SocketEvents.LIVE_PK_UPDATE, {
+        roomId: res.roomId,
+        isPkActive: true,
+        pkBattle: payload,
+        result: { ...payload, winnerId: res.winnerId, reason: 'time' },
+      });
+    }
     for (const res of ended) {
       await this.announceEnd(res);
     }
@@ -115,7 +125,7 @@ export class LivePkService {
         status: 'EXPIRED',
       });
     }
-    return { ended: ended.length };
+    return { ended: ended.length + rounds.length };
   }
 
   private async announceEnd(res: PkEndResult) {
