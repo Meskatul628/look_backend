@@ -272,7 +272,8 @@ export class PrismaLivePkRepository {
     const room = await this.prisma.liveRoom.findUnique({ where: { id: cleanRoomId } });
     if (!room || room.status !== 'LIVE') throw new BadRequestError('This live has ended');
     if (room.hostId === cleanUserId) throw new BadRequestError('You are the host');
-    if (room.pkMode !== true) throw new BadRequestError('The host is not in PK mode');
+    // Any Live Now host can be asked for a PK (not a party room).
+    if (room.mode !== 'live') throw new BadRequestError('PK is only in Live Now');
     if (room.isPkActive) throw new BadRequestError('A PK battle is already running');
     if (room.privateCallUserId) throw new BadRequestError('The host is in a private call');
     await this.prisma.multiGuestRequest.upsert({
@@ -323,6 +324,8 @@ export class PrismaLivePkRepository {
         endsAt: new Date(Date.now() + PK_INVITE_TTL_MS),
       },
     });
+    // Accepting a PK request turns PK mode on.
+    await this.prisma.liveRoom.update({ where: { id: cleanRoomId }, data: { pkMode: true } });
     // Same path as an accepted invite (the request already set their price).
     return this.accept(cleanUserId, pk.id);
   }
