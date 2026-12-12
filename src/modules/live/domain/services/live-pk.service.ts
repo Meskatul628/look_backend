@@ -33,6 +33,12 @@ export class LivePkService {
       throw new BadRequestError('This user is not online right now');
     }
     const { pk, host, target } = await this.pkRepo.invite(hostId, roomId, targetId);
+    this.realtime?.emitToRoom?.(`live:${roomId}`, SocketEvents.LIVE_PK_UPDATE, {
+      roomId,
+      isPkActive: false,
+      pkMode: true,
+      pkBattle: null,
+    });
     this.realtime?.emitToUser(targetId, SocketEvents.LIVE_PK_INVITE, {
       pkId: pk.id,
       roomId,
@@ -79,6 +85,47 @@ export class LivePkService {
     return { pkBattle: payload };
   }
 
+  /** Host: PK screen on (waiting for an opponent) for everyone. */
+  async setMode(hostId: string, roomId: string, on: boolean) {
+    await this.pkRepo.setMode(hostId, roomId, on);
+    this.realtime?.emitToRoom?.(`live:${roomId}`, SocketEvents.LIVE_PK_UPDATE, {
+      roomId,
+      isPkActive: false,
+      pkMode: on,
+      pkBattle: null,
+    });
+    if (!on) await this.emitGuests(roomId, hostId, 'pk_mode_off');
+    this.realtime?.broadcast(SocketEvents.LIVE_ROOMS_UPDATED, { roomId, status: 'LIVE' });
+    return { pkMode: on };
+  }
+
+  /** Viewer: ask to join the host's PK. */
+  async requestJoin(userId: string, roomId: string, callRate?: number) {
+    await this.pkRepo.requestJoin(userId, roomId, callRate);
+    await this.emitGuests(roomId, userId, 'requested');
+    return { requested: true };
+  }
+
+  /** Host: accept a viewer's PK request. */
+  async approveRequest(hostId: string, roomId: string, userId: string) {
+    const { pk, removedGuestIds } = await this.pkRepo.approveRequest(hostId, roomId, userId);
+    const payload = await this.pkPayload(pk);
+    await this.emitGuests(pk.roomId, userId, 'pk_started');
+    this.realtime?.emitToRoom?.(`live:${pk.roomId}`, SocketEvents.LIVE_PK_UPDATE, {
+      roomId: pk.roomId,
+      isPkActive: true,
+      pkMode: true,
+      pkBattle: payload,
+      removedGuestIds,
+    });
+    this.realtime?.broadcast(SocketEvents.LIVE_ROOMS_UPDATED, {
+      roomId: pk.roomId,
+      status: 'LIVE',
+      isPkActive: true,
+    });
+    return { pkBattle: payload };
+  }
+
   async decline(userId: string, pkId: string) {
     const pk = await this.pkRepo.decline(userId, pkId);
     const users = await this.pkRepo.getUsers([userId]);
@@ -92,8 +139,19 @@ export class LivePkService {
   }
 
   async end(userId: string, roomId: string) {
+    const hostEnded = await this.pkRepo.isRoomHost(roomId, userId);
     const res = await this.pkRepo.endByUser(userId, roomId);
     if (res) await this.announceEnd(res);
+    if (hostEnded) {
+      // The host's "End PK" also closes the PK screen for everyone.
+      this.realtime?.emitToRoom?.(`live:${roomId}`, SocketEvents.LIVE_PK_UPDATE, {
+        roomId,
+        isPkActive: false,
+        pkMode: false,
+        pkBattle: null,
+      });
+      await this.emitGuests(roomId, userId, 'pk_mode_off');
+    }
     return { ended: Boolean(res) };
   }
 

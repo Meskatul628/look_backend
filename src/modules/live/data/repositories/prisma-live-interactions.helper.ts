@@ -46,6 +46,7 @@ export function mapLiveRoom(
     viewerCount: room.viewerCount,
     heartCount: room.heartCount,
     isPkActive: room.isPkActive,
+    pkMode: room.pkMode === true || room.isPkActive,
     isPrivateCall: !!room.privateCallUserId,
     privateCallUserId: room.privateCallUserId ?? null,
     isFollowing: options?.isFollowing,
@@ -162,7 +163,7 @@ export async function requestRoomMultiGuest(
   if (room.privateCallUserId) {
     throw new BadRequestError('The host is in a private call right now');
   }
-  if (kind === 'MULTI' && room.isPkActive) {
+  if (kind === 'MULTI' && (room.isPkActive || room.pkMode === true)) {
     throw new BadRequestError('A PK battle is running. Try again after it ends.');
   }
   // Only a private call is paid; joining Live Now as a guest is free.

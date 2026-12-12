@@ -18,6 +18,8 @@ export const togglePkSchema = z.object({
   opponentHostId: z.string().optional(),
 });
 
+export const pkModeSchema = z.object({ on: z.boolean() });
+
 export const pkStartSchema = z.object({ minutes: z.number().int().min(1).max(30) });
 
 export const pkAcceptSchema = z
