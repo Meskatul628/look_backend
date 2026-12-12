@@ -17,6 +17,8 @@ export interface LiveRoomEntity {
   isPkActive: boolean;
   /** PK screen is on (waiting for an opponent, or a PK is running). */
   pkMode?: boolean;
+  /** Guest seats besides the host (4 in Live Now, up to 15 in a party). */
+  maxSeats?: number;
   /** A viewer is in a private (single) call with the host. */
   isPrivateCall?: boolean;
   privateCallUserId?: string | null;
@@ -57,6 +59,8 @@ export interface LiveGuestsState {
   privateCall?: { active: boolean; userId: string };
   /** Beans each person on camera (host + guests) got from gifts in this live. */
   beans?: Record<string, number>;
+  /** Guest seats in this room. */
+  maxSeats?: number;
 }
 
 export interface LiveJoinResult {

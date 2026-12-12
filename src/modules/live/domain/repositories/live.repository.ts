@@ -24,6 +24,7 @@ export interface ILiveRepository {
     mode: 'live' | 'party',
     title?: string,
     callRate?: number,
+    maxSeats?: number,
   ): Promise<LiveRoomEntity>;
   joinRoom(userId: string, roomId: string): Promise<LiveRoomEntity>;
   leaveRoom(userId: string, roomId: string): Promise<{ left: boolean; viewerCount: number }>;

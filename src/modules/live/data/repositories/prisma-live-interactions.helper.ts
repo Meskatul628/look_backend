@@ -8,6 +8,10 @@ import { LiveGuestsState, LiveRoomEntity } from '../../domain/entities/live.enti
 import { StartPrivateCallRecord } from '../../domain/repositories/live.repository';
 import { GuestChargeResult, chargeGuestMinute } from './prisma-live-billing.helper';
 
+/** Live Now guest seats (a party can have up to 15). */
+export const DEFAULT_GUEST_SEATS = 4;
+export const MAX_PARTY_SEATS = 15;
+
 export function agoraUidFromUserId(userId: string): number {
   const hex = userId.replace(/[^a-fA-F0-9]/g, '').slice(-7);
   const parsed = Number.parseInt(hex || '1', 16);
@@ -47,6 +51,7 @@ export function mapLiveRoom(
     heartCount: room.heartCount,
     isPkActive: room.isPkActive,
     pkMode: room.pkMode === true || room.isPkActive,
+    maxSeats: room.maxSeats ?? DEFAULT_GUEST_SEATS,
     isPrivateCall: !!room.privateCallUserId,
     privateCallUserId: room.privateCallUserId ?? null,
     isFollowing: options?.isFollowing,
@@ -208,6 +213,12 @@ export async function listRoomGuests(
   roomId: string,
 ): Promise<LiveGuestsState> {
   const cleanRoomId = assertLiveObjectId(roomId, 'roomId');
+  const seatRoom = await Promise.resolve()
+    .then(() =>
+      prisma.liveRoom.findUnique({ where: { id: cleanRoomId }, select: { maxSeats: true } }),
+    )
+    .catch(() => null);
+  const maxSeats = seatRoom?.maxSeats ?? DEFAULT_GUEST_SEATS;
   const rows = await prisma.multiGuestRequest.findMany({
     where: { roomId: cleanRoomId, status: { in: ['PENDING', 'APPROVED'] } },
     orderBy: [{ seatIndex: 'asc' }, { createdAt: 'asc' }],
@@ -246,10 +257,11 @@ export async function listRoomGuests(
     };
   });
 
-  const activeGuests = mapped.filter((m) => m.status === 'APPROVED').slice(0, 4);
+  const activeGuests = mapped.filter((m) => m.status === 'APPROVED').slice(0, maxSeats);
   return {
     requests: mapped.filter((m) => m.status === 'PENDING'),
     activeGuests,
+    maxSeats,
     beans: await liveBeansOnCamera(
       prisma,
       cleanRoomId,
@@ -319,8 +331,9 @@ export async function approveRoomGuest(
   });
 
   const alreadyApproved = approved.some((g) => g.userId === cleanTargetId);
-  if (!isSingle && !alreadyApproved && approved.length >= 4) {
-    throw new BadRequestError('Maximum 4 callers can be added in Live Now');
+  const seats = room.maxSeats ?? DEFAULT_GUEST_SEATS;
+  if (!isSingle && !alreadyApproved && approved.length >= seats) {
+    throw new BadRequestError(`All ${seats} seats are taken`);
   }
 
   if (alreadyApproved) return listRoomGuests(prisma, cleanRoomId);
@@ -328,7 +341,10 @@ export async function approveRoomGuest(
   const usedSeats = new Set(
     approved.map((g) => g.seatIndex).filter((s): s is number => s !== null),
   );
-  const freeSeat = isSingle ? 0 : ([0, 1, 2, 3].find((s) => !usedSeats.has(s)) ?? approved.length);
+  const freeSeat = isSingle
+    ? 0
+    : (Array.from({ length: seats }, (_, i) => i).find((s) => !usedSeats.has(s)) ??
+      approved.length);
 
   await prisma.multiGuestRequest.upsert({
     where: { roomId_userId: { roomId: cleanRoomId, userId: cleanTargetId } },
