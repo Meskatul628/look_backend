@@ -161,14 +161,8 @@ export async function executeSendGift(
     OBJECT_ID_REGEX.test(input.contextId)
   ) {
     const roomId = input.contextId;
-    // What the receiver has got in this live so far (for their video tile).
-    const recipientLiveBeans = await prisma.giftTransaction
-      .aggregate({
-        where: { contextType: 'LIVE_ROOM', contextId: roomId, recipientId },
-        _sum: { beansEarned: true },
-      })
-      .then((r) => r._sum.beansEarned ?? 0)
-      .catch(() => null);
+    // Tell the room at once (animation, combo, PK score on every screen);
+    // the slower totals follow right after.
     realtimePublisher?.emitToRoom?.(`live:${roomId}`, SocketEvents.LIVE_GIFT_BROADCAST, {
       roomId,
       senderId,
@@ -177,7 +171,6 @@ export async function executeSendGift(
       // Who got it (the host or a Live Now guest).
       recipientId,
       recipientName: result.recipientName,
-      recipientLiveBeans,
       beansEarned: result.beansEarned,
       giftId: result.giftId,
       giftName: result.giftName,
@@ -186,17 +179,36 @@ export async function executeSendGift(
       totalCoins: result.totalCoins,
     });
 
-    const room = await prisma.liveRoom
-      .findUnique({ where: { id: roomId }, select: { isPkActive: true, activePkId: true } })
-      .catch(() => null);
-    if (room?.isPkActive && room.activePkId) {
+    const liveTotals = async () => {
+      // What the receiver has got in this live so far (for their video tile).
+      const recipientLiveBeans = await prisma.giftTransaction
+        .aggregate({
+          where: { contextType: 'LIVE_ROOM', contextId: roomId, recipientId },
+          _sum: { beansEarned: true },
+        })
+        .then((r) => r._sum.beansEarned ?? 0)
+        .catch(() => null);
+      if (recipientLiveBeans !== null) {
+        realtimePublisher?.emitToRoom?.(`live:${roomId}`, SocketEvents.LIVE_GIFT_TOTALS, {
+          roomId,
+          recipientId,
+          recipientLiveBeans,
+        });
+      }
+    };
+
+    const pkScore = async () => {
+      const room = await prisma.liveRoom
+        .findUnique({ where: { id: roomId }, select: { isPkActive: true, activePkId: true } })
+        .catch(() => null);
+      if (!room?.isPkActive || !room.activePkId) return;
       // PK score: the beans the receiver earned (the same beans that go to
       // their wallet) count for their side.
       const current = await prisma.pkBattle
         .findUnique({ where: { id: room.activePkId } })
         .catch(() => null);
       const toB = current?.hostBId === recipientId;
-      // Points count only once the clock runs (not while "Ready 3 2 1").
+      // Points count only once the clock runs (not while "Ready 1 2 3").
       const updatedPk =
         current?.status === 'ACTIVE' && current.startedAt.getTime() <= Date.now()
           ? await prisma.pkBattle
@@ -225,7 +237,9 @@ export async function executeSendGift(
           },
         });
       }
-    }
+    };
+
+    await Promise.all([liveTotals(), pkScore()]);
   }
 
   return result;

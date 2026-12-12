@@ -23,6 +23,10 @@ export const SocketEvents = {
   LIVE_HEART: 'live:heart',
   LIVE_HEART_BROADCAST: 'live:heart_broadcast',
   LIVE_GIFT_BROADCAST: 'live:gift_broadcast',
+  /** App -> server: send a gift over the socket (ack carries the wallet). */
+  LIVE_GIFT_SEND: 'live:gift_send',
+  /** What a receiver has got in this live so far (tile beans). */
+  LIVE_GIFT_TOTALS: 'live:gift_totals',
   LIVE_VIEWER_COUNT: 'live:viewer_count',
   LIVE_PK_UPDATE: 'live:pk_update',
   /** To a follower: a host invites them to a PK battle. */
