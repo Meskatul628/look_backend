@@ -20,6 +20,8 @@ export interface DiscoverQueryInput {
   search?: string;
   page: number;
   limit: number;
+  /** Shuffles the list (same seed = same order, so paging stays stable). */
+  seed?: number;
 }
 
 export interface DiscoverHostsPage {

@@ -17,6 +17,7 @@ export class DiscoverController {
       search: req.query.search ? String(req.query.search) : undefined,
       page: Number(req.query.page ?? 1),
       limit: Number(req.query.limit ?? 20),
+      seed: req.query.seed !== undefined ? Number(req.query.seed) : undefined,
     });
     // data stays a plain list (older apps read it); paging info is in meta.
     sendSuccess(res, page.items, 'OK', 200, {
