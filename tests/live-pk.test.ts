@@ -40,6 +40,7 @@ function setup(online: string[]) {
         pk({ startedAt: new Date(Date.now() + 4000), endsAt: new Date(Date.now() + 184000) }),
       ),
     reconcile: vi.fn(),
+    isRoomHost: vi.fn().mockResolvedValue(true),
     getUsers: vi.fn().mockResolvedValue(
       new Map([
         [A, user(A, 'Ann')],

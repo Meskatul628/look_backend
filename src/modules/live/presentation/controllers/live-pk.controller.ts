@@ -29,6 +29,29 @@ export class LivePkController {
     sendSuccess(res, data, 'PK started');
   };
 
+  setMode = async (req: Request, res: Response): Promise<void> => {
+    sendSuccess(
+      res,
+      await this.pkService.setMode(req.user!.sub, req.params.roomId, req.body?.on === true),
+    );
+  };
+
+  requestJoin = async (req: Request, res: Response): Promise<void> => {
+    sendSuccess(
+      res,
+      await this.pkService.requestJoin(req.user!.sub, req.params.roomId, req.body?.callRate),
+      'PK request sent',
+    );
+  };
+
+  approveRequest = async (req: Request, res: Response): Promise<void> => {
+    sendSuccess(
+      res,
+      await this.pkService.approveRequest(req.user!.sub, req.params.roomId, req.body.userId),
+      'PK started',
+    );
+  };
+
   decline = async (req: Request, res: Response): Promise<void> => {
     sendSuccess(res, await this.pkService.decline(req.user!.sub, req.params.pkId));
   };

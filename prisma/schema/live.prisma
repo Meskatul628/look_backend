@@ -22,6 +22,9 @@ model LiveRoom {
   heartCount     Int            @default(0)
   isPkActive     Boolean        @default(false)
   activePkId     String?        @db.ObjectId
+  /// The host turned on PK: everyone sees the PK screen and viewers can
+  /// ask to join it (until the host ends PK).
+  pkMode         Boolean?       @default(false)
   /// Viewer in a private (single) call with the host; the room is hidden
   /// and closed to others while set.
   privateCallUserId String?     @db.ObjectId

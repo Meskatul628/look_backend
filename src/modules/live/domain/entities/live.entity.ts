@@ -15,6 +15,8 @@ export interface LiveRoomEntity {
   viewerCount: number;
   heartCount: number;
   isPkActive: boolean;
+  /** PK screen is on (waiting for an opponent, or a PK is running). */
+  pkMode?: boolean;
   /** A viewer is in a private (single) call with the host. */
   isPrivateCall?: boolean;
   privateCallUserId?: string | null;

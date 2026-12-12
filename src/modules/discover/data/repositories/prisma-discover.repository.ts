@@ -108,7 +108,8 @@ export class PrismaDiscoverRepository implements IDiscoverRepository {
         ...(input.tab === 'following' ? { in: Array.from(followingSet) } : {}),
       },
       ...(input.tab === 'party' ? { mode: 'party' } : {}),
-      ...(input.tab === 'pk' ? { isPkActive: true } : {}),
+      // PK tab: lives with a PK running or waiting for an opponent.
+      ...(input.tab === 'pk' ? { AND: [{ OR: [{ isPkActive: true }, { pkMode: true }] }] } : {}),
     };
 
     const rooms = await this.prisma.liveRoom.findMany({
