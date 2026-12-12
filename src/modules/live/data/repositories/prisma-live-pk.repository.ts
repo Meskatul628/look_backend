@@ -5,7 +5,7 @@ import { assertLiveObjectId } from './prisma-live-interactions.helper';
 /** Default PK length when the host does not pick one. */
 export const PK_DURATION_MS = 5 * 60 * 1000;
 /** "Ready 3 2 1" before the clock starts. */
-export const PK_COUNTDOWN_MS = 4_000;
+export const PK_COUNTDOWN_MS = 5_000;
 /** Lengths the host can pick, in minutes. */
 export const PK_MIN_MINUTES = 1;
 export const PK_MAX_MINUTES = 30;
@@ -284,8 +284,11 @@ export class PrismaLivePkRepository {
    */
   async reconcile(now = new Date()): Promise<{
     ended: PkEndResult[];
+    /** Rounds whose time ran out: both stay on stage, back to READY. */
+    rounds: PkEndResult[];
     expiredInvites: PkBattle[];
   }> {
+    const rounds: PkEndResult[] = [];
     const expiredInvites: PkBattle[] = [];
     const stale = await this.prisma.pkBattle.findMany({
       where: { status: 'INVITED', endsAt: { lt: new Date(now.getTime() - PK_ACCEPT_SLACK_MS) } },
@@ -329,10 +332,33 @@ export class PrismaLivePkRepository {
                 : null;
       }
       if (!reason) continue;
+      if (reason === 'time') {
+        // Time is up: show the winner, but the two stay on stage and can
+        // talk and start another PK.
+        const round = await this.endRound(pk, now);
+        if (round) rounds.push(round);
+        continue;
+      }
       const res = await this.finish(pk, now, reason);
       if (res) ended.push(res);
     }
-    return { ended, expiredInvites };
+    return { ended, rounds, expiredInvites };
+  }
+
+  private async endRound(pk: PkBattle, now: Date): Promise<PkEndResult | null> {
+    const winnerId =
+      pk.hostAPoints === pk.hostBPoints
+        ? null
+        : pk.hostAPoints > pk.hostBPoints
+          ? pk.hostAId
+          : pk.hostBId;
+    const res = await this.prisma.pkBattle.updateMany({
+      where: { id: pk.id, status: 'ACTIVE' },
+      data: { status: 'READY', winnerId, endedAt: now, endReason: 'time' },
+    });
+    if (res.count === 0) return null;
+    const done = await this.prisma.pkBattle.findUnique({ where: { id: pk.id } });
+    return { pk: done ?? pk, roomId: pk.roomId, winnerId, started: true, reason: 'time' };
   }
 
   private async finish(
