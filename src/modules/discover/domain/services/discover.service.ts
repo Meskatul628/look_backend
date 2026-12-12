@@ -26,4 +26,8 @@ export class DiscoverService {
   getHostDetails(hostId: string) {
     return this.discoverRepo.getHostDetails(hostId);
   }
+
+  async listRegions() {
+    return this.discoverRepo.listRegions ? this.discoverRepo.listRegions() : [];
+  }
 }
