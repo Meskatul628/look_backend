@@ -93,7 +93,7 @@ export class LivePkService {
 
   async end(userId: string, roomId: string) {
     const res = await this.pkRepo.endByUser(userId, roomId);
-    if (res) await this.announceEnd(res, 'ended');
+    if (res) await this.announceEnd(res);
     return { ended: Boolean(res) };
   }
 
@@ -101,10 +101,7 @@ export class LivePkService {
   async sweep(now = new Date()): Promise<{ ended: number }> {
     const { ended, expiredInvites } = await this.pkRepo.reconcile(now);
     for (const res of ended) {
-      await this.announceEnd(
-        res,
-        res.started && res.pk.endsAt.getTime() <= now.getTime() ? 'time' : 'left',
-      );
+      await this.announceEnd(res);
     }
     for (const pk of expiredInvites) {
       this.realtime?.emitToUser(pk.hostAId, SocketEvents.LIVE_PK_INVITE_RESULT, {
@@ -121,12 +118,14 @@ export class LivePkService {
     return { ended: ended.length };
   }
 
-  private async announceEnd(res: PkEndResult, reason: 'ended' | 'time' | 'left') {
+  private async announceEnd(res: PkEndResult) {
+    const reason = res.reason;
     const payload = await this.pkPayload(res.pk);
     this.realtime?.emitToRoom?.(`live:${res.roomId}`, SocketEvents.LIVE_PK_UPDATE, {
       roomId: res.roomId,
       isPkActive: false,
       pkBattle: null,
+      endReason: reason,
       // Before the clock started there is no winner to show.
       result: res.started ? { ...payload, winnerId: res.winnerId, reason } : null,
     });

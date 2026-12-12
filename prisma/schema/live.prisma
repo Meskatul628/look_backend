@@ -46,6 +46,8 @@ model PkBattle {
   /// Who won (null = draw or not finished).
   winnerId    String?   @db.ObjectId
   endedAt     DateTime?
+  /// Why it ended: time, host_ended, opponent_ended, opponent_left, live_ended, replaced.
+  endReason   String?
 
   @@index([roomId, status])
   @@index([status, endsAt])

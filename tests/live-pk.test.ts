@@ -102,7 +102,13 @@ describe('LivePkService', () => {
     const { svc, repo, rt } = setup([A, B]);
     (repo.reconcile as ReturnType<typeof vi.fn>).mockResolvedValue({
       ended: [
-        { pk: pk({ status: 'ENDED', hostAPoints: 50 }), roomId: ROOM, winnerId: A, started: true },
+        {
+          pk: pk({ status: 'ENDED', hostAPoints: 50 }),
+          roomId: ROOM,
+          winnerId: A,
+          started: true,
+          reason: 'time',
+        },
       ],
       expiredInvites: [],
     });
