@@ -4,7 +4,16 @@ import {
   socketLiveHeartSchema,
   socketLiveJoinSchema,
 } from '../validators/common.validator';
+import { z } from 'zod';
 import { SocketEvents } from './socket-events';
+
+const socketGiftSendSchema = z.object({
+  giftId: z.string().min(1),
+  quantity: z.number().int().positive().max(9999),
+  recipientId: z.string().regex(/^[a-fA-F0-9]{24}$/, 'Invalid recipientId'),
+  contextType: z.enum(['LIVE_ROOM', 'MEDIA_POST', 'CHAT']),
+  contextId: z.string().optional(),
+});
 
 export interface SocketLiveHandlers {
   joinRoom: (userId: string, roomId: string) => Promise<{ viewerCount: number }>;
@@ -17,6 +26,17 @@ export interface SocketLiveHandlers {
     userLevel: number;
     isVip: boolean;
   }>;
+  /** Sends a gift (same as POST /wallet/gifts/send, but over the socket). */
+  sendGift?: (
+    userId: string,
+    input: {
+      giftId: string;
+      quantity: number;
+      recipientId: string;
+      contextType: 'LIVE_ROOM' | 'MEDIA_POST' | 'CHAT';
+      contextId?: string;
+    },
+  ) => Promise<unknown>;
   /** Ends every live this user is hosting (their app went away). */
   endRoomsOfHost?: (hostId: string) => Promise<{ ended: number }>;
   /** Saves a comment (with sender name/avatar) and returns it. */
@@ -52,6 +72,28 @@ export function registerLiveSocketHandlers(
   liveHandlers?: SocketLiveHandlers,
 ): void {
   let lastCommentAt = 0;
+
+  // Gifts over the socket: no new HTTP request per gift, so it reaches
+  // the room right away.
+  socket.on(SocketEvents.LIVE_GIFT_SEND, async (payload: unknown, ack?: AckCallback) => {
+    try {
+      if (!liveHandlers?.sendGift) {
+        ack?.({ ok: false, error: 'Gifts over the socket are not available' });
+        return;
+      }
+      const parsed = socketGiftSendSchema.safeParse(payload);
+      if (!parsed.success) {
+        ack?.({ ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid gift' });
+        return;
+      }
+      const data = await liveHandlers.sendGift(userId, parsed.data);
+      ack?.({ ok: true, data });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Could not send the gift';
+      ack?.({ ok: false, error: message });
+    }
+  });
+
   socket.on(SocketEvents.LIVE_JOIN, async (payload: unknown, ack?: AckCallback) => {
     try {
       const parsed = socketLiveJoinSchema.safeParse(payload);

@@ -190,6 +190,7 @@ export function createContainer(overrides: ContainerOverrides = {}): AppContaine
     realtimePublisher,
   );
   const walletRepo = new PrismaWalletRepository(db, realtimePublisher);
+  const walletService = new WalletService(walletRepo);
   const mediaRepo = new PrismaMediaRepository(db, storageProvider);
   const messageRepo = new PrismaMessageRepository(
     db,
@@ -257,6 +258,7 @@ export function createContainer(overrides: ContainerOverrides = {}): AppContaine
     getSenderSummary: (userId) => liveService.getSenderSummary(userId),
     addComment: (userId, roomId, message) => liveService.addComment(userId, roomId, message),
     endRoomsOfHost: (hostId) => liveService.endRoomsOfHost(hostId),
+    sendGift: (userId, input) => walletService.sendGift({ senderId: userId, ...input }),
   };
 
   const supportEmailSender = isSupportEmailSender(baseOtpSender) ? baseOtpSender : undefined;
@@ -292,7 +294,7 @@ export function createContainer(overrides: ContainerOverrides = {}): AppContaine
       discover: new DiscoverController(new DiscoverService(discoverRepo)),
       live: new LiveController(liveService),
       livePk: new LivePkController(livePkService),
-      wallet: new WalletController(new WalletService(walletRepo)),
+      wallet: new WalletController(walletService),
       media: new MediaController(new MediaService(mediaRepo)),
       message: new MessageController(messageService),
       ranking: new RankingController(new RankingService(rankingRepo)),
