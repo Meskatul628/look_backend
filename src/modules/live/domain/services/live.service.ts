@@ -22,8 +22,14 @@ export class LiveService {
     return this.liveRepo.listRooms(mode, page, limit);
   }
 
-  async createRoom(hostId: string, mode: 'live' | 'party', title?: string, callRate?: number) {
-    const room = await this.liveRepo.createRoom(hostId, mode, title, callRate);
+  async createRoom(
+    hostId: string,
+    mode: 'live' | 'party',
+    title?: string,
+    callRate?: number,
+    maxSeats?: number,
+  ) {
+    const room = await this.liveRepo.createRoom(hostId, mode, title, callRate, maxSeats);
     // Lets every home screen show the new live without a manual refresh.
     this.realtimePublisher?.broadcast(SocketEvents.LIVE_ROOMS_UPDATED, {
       roomId: room.id,

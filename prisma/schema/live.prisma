@@ -25,6 +25,9 @@ model LiveRoom {
   /// The host turned on PK: everyone sees the PK screen and viewers can
   /// ask to join it (until the host ends PK).
   pkMode         Boolean?       @default(false)
+  /// Guest seats besides the host: 4 for Live Now, 1-15 for a party
+  /// (the host picks it).
+  maxSeats       Int?           @default(4)
   /// Viewer in a private (single) call with the host; the room is hidden
   /// and closed to others while set.
   privateCallUserId String?     @db.ObjectId

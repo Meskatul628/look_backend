@@ -17,6 +17,8 @@ import {
 import {
   approveRoomGuest,
   assertLiveObjectId,
+  DEFAULT_GUEST_SEATS,
+  MAX_PARTY_SEATS,
   cancelRoomMultiGuest,
   listRoomGuests,
   mapLiveRoom,
@@ -69,8 +71,16 @@ export class PrismaLiveRepository implements ILiveRepository {
     mode: 'live' | 'party',
     title?: string,
     callRate?: number,
+    maxSeats?: number,
   ): Promise<LiveRoomEntity> {
     const cleanHostId = assertLiveObjectId(hostId, 'hostId');
+    // Live Now has 4 guest seats; a party host picks 1-15.
+    const seats =
+      mode === 'party' && typeof maxSeats === 'number' && Number.isFinite(maxSeats)
+        ? Math.min(MAX_PARTY_SEATS, Math.max(1, Math.round(maxSeats)))
+        : mode === 'party'
+          ? 8
+          : DEFAULT_GUEST_SEATS;
     const host = await this.prisma.user.findUnique({
       where: { id: cleanHostId },
       select: {
@@ -116,6 +126,7 @@ export class PrismaLiveRepository implements ILiveRepository {
         countryFlag: host.countryFlag,
         coinsPerMinute: rate,
         viewerCount: 0,
+        maxSeats: seats,
       },
     });
 

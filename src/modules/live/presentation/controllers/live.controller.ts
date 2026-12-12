@@ -35,6 +35,7 @@ export class LiveController {
       req.body.mode,
       req.body.title,
       req.body.callRate,
+      req.body.maxSeats,
     );
     sendSuccess(res, data, 'Live room started', 201);
   };
