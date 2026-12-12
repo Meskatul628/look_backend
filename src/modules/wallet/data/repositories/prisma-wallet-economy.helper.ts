@@ -190,7 +190,8 @@ export async function executeSendGift(
       .findUnique({ where: { id: roomId }, select: { isPkActive: true, activePkId: true } })
       .catch(() => null);
     if (room?.isPkActive && room.activePkId) {
-      // PK points: the diamonds go to the side of whoever got the gift.
+      // PK score: the beans the receiver earned (the same beans that go to
+      // their wallet) count for their side.
       const current = await prisma.pkBattle
         .findUnique({ where: { id: room.activePkId } })
         .catch(() => null);
@@ -202,8 +203,8 @@ export async function executeSendGift(
               .update({
                 where: { id: room.activePkId },
                 data: toB
-                  ? { hostBPoints: { increment: result.totalCoins } }
-                  : { hostAPoints: { increment: result.totalCoins } },
+                  ? { hostBPoints: { increment: result.beansEarned } }
+                  : { hostAPoints: { increment: result.beansEarned } },
               })
               .catch(() => null)
           : null;
