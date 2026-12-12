@@ -14,6 +14,26 @@ import { IDiscoverRepository } from '../../domain/repositories/discover.reposito
 export class PrismaDiscoverRepository implements IDiscoverRepository {
   constructor(protected readonly prisma: PrismaClient) {}
 
+  /** Countries people signed up from, most users first. */
+  async listRegions(): Promise<{ name: string; flag: string; users: number }[]> {
+    const rows = await this.prisma.user.groupBy({
+      by: ['country', 'countryFlag'],
+      _count: { _all: true },
+    });
+    const byName = new Map<string, { name: string; flag: string; users: number }>();
+    for (const r of rows) {
+      const name = (r.country ?? '').trim();
+      if (!name) continue;
+      const prev = byName.get(name);
+      if (prev) {
+        prev.users += r._count._all;
+      } else {
+        byName.set(name, { name, flag: r.countryFlag || '🏳️', users: r._count._all });
+      }
+    }
+    return [...byName.values()].sort((a, b) => b.users - a.users || a.name.localeCompare(b.name));
+  }
+
   private assertObjectId(id: string, label: string): string {
     const trimmed = id.trim();
     if (!OBJECT_ID_REGEX.test(trimmed)) {

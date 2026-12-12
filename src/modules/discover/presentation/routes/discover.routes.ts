@@ -25,6 +25,7 @@ export function createDiscoverRoutes(controller: DiscoverController): Router {
     validateRequest({ query: discoverQuerySchema }),
     asyncHandler(controller.discoverHosts),
   );
+  router.get('/regions', asyncHandler(controller.listRegions));
   router.get(
     '/details/:hostId',
     validateRequest({ params: objectIdParamSchema('hostId') }),

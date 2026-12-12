@@ -27,6 +27,11 @@ export class DiscoverController {
     });
   };
 
+  /** Countries people signed up from (Home's region filter). */
+  listRegions = async (_req: Request, res: Response): Promise<void> => {
+    sendSuccess(res, await this.discoverService.listRegions());
+  };
+
   getHostDetails = async (req: Request, res: Response): Promise<void> => {
     const data = await this.discoverService.getHostDetails(req.params.hostId);
     sendSuccess(res, data);
