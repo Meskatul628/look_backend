@@ -55,3 +55,11 @@ export interface UpdateAdminUserVipInput {
   isVip: boolean;
   vipTier?: string | null;
 }
+
+export interface UpdateAdminUserWalletInput {
+  diamonds?: number;
+  beans?: number;
+  diamondsDelta?: number;
+  beansDelta?: number;
+  note?: string;
+}

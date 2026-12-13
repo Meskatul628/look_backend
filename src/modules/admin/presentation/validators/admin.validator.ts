@@ -133,6 +133,33 @@ export const updateAdminUserVipSchema = z.object({
   vipTier: z.string().trim().max(40).nullable().optional(),
 });
 
+export const updateAdminUserWalletSchema = z
+  .object({
+    diamonds: z.number().int().min(0, 'Diamonds cannot be negative').max(1_000_000_000).optional(),
+    beans: z.number().int().min(0, 'Beans cannot be negative').max(1_000_000_000).optional(),
+    diamondsDelta: z.number().int().min(-1_000_000_000).max(1_000_000_000).optional(),
+    beansDelta: z.number().int().min(-1_000_000_000).max(1_000_000_000).optional(),
+    note: z.string().trim().max(240).optional(),
+  })
+  .refine(
+    (data) =>
+      data.diamonds !== undefined ||
+      data.beans !== undefined ||
+      data.diamondsDelta !== undefined ||
+      data.beansDelta !== undefined,
+    {
+      message: 'Provide at least one wallet field (diamonds, beans, diamondsDelta, or beansDelta)',
+    },
+  )
+  .refine(
+    (data) =>
+      !(data.diamonds !== undefined && data.diamondsDelta !== undefined) &&
+      !(data.beans !== undefined && data.beansDelta !== undefined),
+    {
+      message: 'Cannot specify both an exact balance and a delta for the same currency',
+    },
+  );
+
 export const listAdminReportsQuerySchema = z.object({
   status: z.enum(['ALL', 'OPEN', 'REVIEWED', 'DISMISSED']).optional(),
   search: z.string().trim().max(100).optional(),

@@ -36,6 +36,7 @@ import {
   ListAdminUsersFilter,
   ListAdminUsersResult,
   UpdateAdminUserVipInput,
+  UpdateAdminUserWalletInput,
 } from '../entities/admin-user.entity';
 import {
   AdminWithdrawConfigEntity,
@@ -98,6 +99,11 @@ export interface IAdminRepository {
     role: UserRole,
   ): Promise<AdminUserEntity>;
   updateUserVip(targetUserId: string, input: UpdateAdminUserVipInput): Promise<AdminUserEntity>;
+  updateUserWallet(
+    targetUserId: string,
+    actorUserId: string,
+    input: UpdateAdminUserWalletInput,
+  ): Promise<AdminUserEntity>;
 
   listReports(filter?: ListAdminReportsFilter): Promise<ListAdminReportsResult>;
   updateReportStatus(reportId: string, status: AdminReportStatus): Promise<AdminReportEntity>;

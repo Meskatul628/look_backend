@@ -30,6 +30,7 @@ import {
   updateAdminTopUpPackageSchema,
   updateAdminUserRoleSchema,
   updateAdminUserVipSchema,
+  updateAdminUserWalletSchema,
   updateAdminWithdrawConfigSchema,
   upsertAdminPaymentMethodSchema,
 } from '../validators/admin.validator';
@@ -185,6 +186,11 @@ export function createAdminRoutes(
     '/users/:userId/vip',
     validateRequest({ params: userParams, body: updateAdminUserVipSchema }),
     asyncHandler(controller.updateUserVip),
+  );
+  router.patch(
+    '/users/:userId/wallet',
+    validateRequest({ params: userParams, body: updateAdminUserWalletSchema }),
+    asyncHandler(controller.updateUserWallet),
   );
 
   router.get(

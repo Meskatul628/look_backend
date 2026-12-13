@@ -16,6 +16,7 @@ export const SocketEvents = {
   WITHDRAW_REQUEST_UPDATED: 'withdraw:request_updated',
   RESELLER_STATUS_UPDATED: 'reseller:status_updated',
   USER_ACCOUNT_UPDATED: 'user:account_updated',
+  WALLET_BALANCE_UPDATED: 'wallet:balance_updated',
   LIVE_JOIN: 'live:join',
   LIVE_LEAVE: 'live:leave',
   LIVE_COMMENT: 'live:comment',

@@ -235,6 +235,15 @@ export class AdminController {
     sendSuccess(res, updated, 'User VIP status updated');
   };
 
+  updateUserWallet = async (req: Request, res: Response): Promise<void> => {
+    const updated = await this.adminService.updateUserWallet(
+      req.params.userId,
+      req.user!.sub,
+      req.body,
+    );
+    sendSuccess(res, updated, 'User wallet balance updated');
+  };
+
   listReports = async (req: Request, res: Response): Promise<void> => {
     const status = req.query.status as AdminReportStatus | 'ALL' | undefined;
     const search = req.query.search as string | undefined;

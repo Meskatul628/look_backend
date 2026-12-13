@@ -6,10 +6,13 @@ import {
   TopUpPackage,
   TopUpStatus,
   UserRole,
+  WalletCurrency,
+  WalletTxType,
   WithdrawStatus,
 } from '@prisma/client';
 import { DEFAULT_TOPUP_PACKAGES } from '@core/constants/economy-catalog';
 import { BadRequestError, ConflictError, NotFoundError } from '@core/errors/app-error';
+import { runTxWithRetry } from '@core/utils/prisma-tx';
 import {
   DEFAULT_PRIVACY_CONTENT,
   DEFAULT_TERMS_CONTENT,
@@ -62,6 +65,7 @@ import {
   ListAdminUsersFilter,
   ListAdminUsersResult,
   UpdateAdminUserVipInput,
+  UpdateAdminUserWalletInput,
 } from '../../domain/entities/admin-user.entity';
 import {
   AdminWithdrawConfigEntity,
@@ -1165,6 +1169,106 @@ export class PrismaAdminRepository implements IAdminRepository {
       include: { wallet: { select: { diamonds: true, beans: true } } },
     });
     return this.toAdminUserEntity(updated);
+  }
+
+  async updateUserWallet(
+    targetUserId: string,
+    actorUserId: string,
+    input: UpdateAdminUserWalletInput,
+  ): Promise<AdminUserEntity> {
+    this.assertObjectId(targetUserId, 'userId');
+    this.assertObjectId(actorUserId, 'actorUserId');
+
+    const MAX_WALLET_BALANCE = 1_000_000_000;
+
+    return runTxWithRetry(this.prisma, async (tx) => {
+      const user = await tx.user.findUnique({
+        where: { id: targetUserId },
+        include: { wallet: { select: { diamonds: true, beans: true } } },
+      });
+      if (!user) throw new NotFoundError('User not found');
+
+      const currentDiamonds = user.wallet?.diamonds ?? 0;
+      const currentBeans = user.wallet?.beans ?? 0;
+
+      const nextDiamonds =
+        input.diamonds !== undefined
+          ? input.diamonds
+          : input.diamondsDelta !== undefined
+            ? currentDiamonds + input.diamondsDelta
+            : currentDiamonds;
+
+      const nextBeans =
+        input.beans !== undefined
+          ? input.beans
+          : input.beansDelta !== undefined
+            ? currentBeans + input.beansDelta
+            : currentBeans;
+
+      if (nextDiamonds < 0 || nextBeans < 0) {
+        throw new BadRequestError('Wallet balance cannot be negative');
+      }
+      if (nextDiamonds > MAX_WALLET_BALANCE || nextBeans > MAX_WALLET_BALANCE) {
+        throw new BadRequestError('Wallet balance exceeds maximum allowed limit');
+      }
+
+      const updatedWallet = await tx.wallet.upsert({
+        where: { userId: targetUserId },
+        update: {
+          diamonds: nextDiamonds,
+          beans: nextBeans,
+        },
+        create: {
+          userId: targetUserId,
+          diamonds: nextDiamonds,
+          beans: nextBeans,
+        },
+      });
+
+      const diffDiamonds = updatedWallet.diamonds - currentDiamonds;
+      const diffBeans = updatedWallet.beans - currentBeans;
+      const cleanNote = input.note?.trim();
+
+      if (diffDiamonds !== 0) {
+        await tx.walletTransaction.create({
+          data: {
+            userId: targetUserId,
+            currency: WalletCurrency.DIAMONDS,
+            type: WalletTxType.ADMIN_ADJUSTMENT,
+            amount: diffDiamonds,
+            balanceAfter: updatedWallet.diamonds,
+            referenceId: actorUserId,
+            note:
+              cleanNote ||
+              `Admin balance adjustment (${diffDiamonds > 0 ? '+' : ''}${diffDiamonds} Diamonds)`,
+          },
+        });
+      }
+
+      if (diffBeans !== 0) {
+        await tx.walletTransaction.create({
+          data: {
+            userId: targetUserId,
+            currency: WalletCurrency.BEANS,
+            type: WalletTxType.ADMIN_ADJUSTMENT,
+            amount: diffBeans,
+            balanceAfter: updatedWallet.beans,
+            referenceId: actorUserId,
+            note:
+              cleanNote ||
+              `Admin balance adjustment (${diffBeans > 0 ? '+' : ''}${diffBeans} Beans)`,
+          },
+        });
+      }
+
+      return this.toAdminUserEntity({
+        ...user,
+        wallet: {
+          diamonds: updatedWallet.diamonds,
+          beans: updatedWallet.beans,
+        },
+      });
+    });
   }
 
   listReports(filter?: ListAdminReportsFilter): Promise<ListAdminReportsResult> {

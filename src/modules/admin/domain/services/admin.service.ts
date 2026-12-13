@@ -37,6 +37,7 @@ import {
   ListAdminUsersFilter,
   ListAdminUsersResult,
   UpdateAdminUserVipInput,
+  UpdateAdminUserWalletInput,
 } from '../entities/admin-user.entity';
 import { UserRole } from '@prisma/client';
 import {
@@ -289,6 +290,19 @@ export class AdminService {
 
   updateUserVip(targetUserId: string, input: UpdateAdminUserVipInput): Promise<AdminUserEntity> {
     return this.repo.updateUserVip(targetUserId, input);
+  }
+
+  async updateUserWallet(
+    targetUserId: string,
+    actorUserId: string,
+    input: UpdateAdminUserWalletInput,
+  ): Promise<AdminUserEntity> {
+    const updated = await this.repo.updateUserWallet(targetUserId, actorUserId, input);
+    this.realtime.emitToUser(updated.id, SocketEvents.WALLET_BALANCE_UPDATED, {
+      diamonds: updated.diamonds,
+      beans: updated.beans,
+    });
+    return updated;
   }
 
   listReports(filter?: ListAdminReportsFilter): Promise<ListAdminReportsResult> {

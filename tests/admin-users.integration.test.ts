@@ -47,44 +47,74 @@ describe('Admin Users Management, Search, Timed Suspend & Permanent Ban Integrat
     };
 
     const revokeMany = vi.fn().mockResolvedValue({ count: 1 });
+    const walletUpsert = vi
+      .fn()
+      .mockImplementation(
+        async ({
+          update,
+        }: {
+          update: { diamonds: number; beans: number };
+        }) => {
+          state.wallet = {
+            diamonds: update.diamonds,
+            beans: update.beans,
+          };
+          return { userId: targetId, ...state.wallet };
+        },
+      );
+    const walletTxCreate = vi.fn().mockResolvedValue({});
+
+    const userDelegate = {
+      findMany: vi.fn().mockImplementation(async () => [{ ...state }]),
+      count: vi.fn().mockResolvedValue(1),
+      findUnique: vi.fn().mockImplementation(async ({ where }: { where: { id: string } }) => {
+        if (where.id === adminId) {
+          return {
+            ...state,
+            id: adminId,
+            role: UserRole.ADMIN,
+            isBanned: false,
+            suspendedUntil: null,
+          };
+        }
+        if (where.id === targetId) return { ...state };
+        return null;
+      }),
+      update: vi
+        .fn()
+        .mockImplementation(
+          async ({
+            data,
+          }: {
+            data: Partial<typeof state>;
+          }) => {
+            if (data.isBanned !== undefined) state.isBanned = data.isBanned;
+            if (data.suspendedUntil !== undefined) state.suspendedUntil = data.suspendedUntil;
+            if (data.role !== undefined) state.role = data.role;
+            if (data.isVip !== undefined) state.isVip = data.isVip;
+            if (data.vipTier !== undefined) state.vipTier = data.vipTier;
+            if (data.isOnline !== undefined) state.isOnline = data.isOnline;
+            return { ...state };
+          },
+        ),
+    };
+
+    const txClient = {
+      user: userDelegate,
+      wallet: { upsert: walletUpsert },
+      walletTransaction: { create: walletTxCreate },
+    };
+
     const mockPrisma = {
-      user: {
-        findMany: vi.fn().mockImplementation(async () => [{ ...state }]),
-        count: vi.fn().mockResolvedValue(1),
-        findUnique: vi.fn().mockImplementation(async ({ where }: { where: { id: string } }) => {
-          if (where.id === adminId) {
-            return {
-              ...state,
-              id: adminId,
-              role: UserRole.ADMIN,
-              isBanned: false,
-              suspendedUntil: null,
-            };
-          }
-          if (where.id === targetId) return { ...state };
-          return null;
-        }),
-        update: vi
-          .fn()
-          .mockImplementation(
-            async ({
-              data,
-            }: {
-              data: Partial<typeof state>;
-            }) => {
-              if (data.isBanned !== undefined) state.isBanned = data.isBanned;
-              if (data.suspendedUntil !== undefined) state.suspendedUntil = data.suspendedUntil;
-              if (data.role !== undefined) state.role = data.role;
-              if (data.isVip !== undefined) state.isVip = data.isVip;
-              if (data.vipTier !== undefined) state.vipTier = data.vipTier;
-              if (data.isOnline !== undefined) state.isOnline = data.isOnline;
-              return { ...state };
-            },
-          ),
-      },
+      user: userDelegate,
+      wallet: { upsert: walletUpsert },
+      walletTransaction: { create: walletTxCreate },
       refreshToken: {
         updateMany: revokeMany,
       },
+      $transaction: vi.fn().mockImplementation(async (fn: (tx: typeof txClient) => unknown) => {
+        return fn(txClient);
+      }),
     } as unknown as PrismaClient;
 
     const emitToUser = vi.fn();
@@ -101,7 +131,15 @@ describe('Admin Users Management, Search, Timed Suspend & Permanent Ban Integrat
     });
     container.realtimePublisher.emitToUser = emitToUser;
 
-    return { app: createApp(container), emitToUser, revokeMany, mockPrisma, state };
+    return {
+      app: createApp(container),
+      emitToUser,
+      revokeMany,
+      walletUpsert,
+      walletTxCreate,
+      mockPrisma,
+      state,
+    };
   }
 
   it('denies non-ADMIN users on /api/v1/admin/users', async () => {
@@ -176,5 +214,49 @@ describe('Admin Users Management, Search, Timed Suspend & Permanent Ban Integrat
     expect(vipRes.status).toBe(200);
     expect(vipRes.body.data.isVip).toBe(true);
     expect(vipRes.body.data.vipTier).toBe('Gold');
+  });
+
+  it('updates user Diamonds and Beans (exact set and +/- delta), writes ledger entries, and rejects negative balances', async () => {
+    const { app, emitToUser, walletUpsert, walletTxCreate } = buildTestApp();
+
+    // 1. Exact balance set (4000 -> 150000 diamonds, 7000 -> 2500 beans)
+    const setRes = await request(app)
+      .patch(`/api/v1/admin/users/${targetId}/wallet`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ diamonds: 150000, beans: 2500, note: 'Admin manual correction' });
+
+    expect(setRes.status).toBe(200);
+    expect(setRes.body.data.diamonds).toBe(150000);
+    expect(setRes.body.data.beans).toBe(2500);
+    expect(walletUpsert).toHaveBeenCalledTimes(1);
+    expect(walletTxCreate).toHaveBeenCalledTimes(2);
+    expect(emitToUser).toHaveBeenCalledWith(targetId, 'wallet:balance_updated', {
+      diamonds: 150000,
+      beans: 2500,
+    });
+
+    // 2. Delta adjustment (+5000 diamonds, -500 beans)
+    const deltaRes = await request(app)
+      .patch(`/api/v1/admin/users/${targetId}/wallet`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ diamondsDelta: 5000, beansDelta: -500, note: 'Promo reward' });
+
+    expect(deltaRes.status).toBe(200);
+    expect(deltaRes.body.data.diamonds).toBe(155000);
+    expect(deltaRes.body.data.beans).toBe(2000);
+
+    // 3. Reject negative resulting balance
+    const negRes = await request(app)
+      .patch(`/api/v1/admin/users/${targetId}/wallet`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ beansDelta: -999999 });
+    expect(negRes.status).toBe(400);
+
+    // 4. Reject conflicting exact + delta payload
+    const conflictRes = await request(app)
+      .patch(`/api/v1/admin/users/${targetId}/wallet`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ diamonds: 100, diamondsDelta: 50 });
+    expect(conflictRes.status).toBe(400);
   });
 });

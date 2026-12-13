@@ -13,6 +13,7 @@ enum WalletTxType {
   WITHDRAW_REFUND
   REFERRAL_BONUS
   OFFER_REWARD
+  ADMIN_ADJUSTMENT
 }
 
 enum TopUpCategory {
