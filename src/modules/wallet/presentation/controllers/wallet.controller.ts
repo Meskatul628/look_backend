@@ -5,6 +5,16 @@ import { WalletService } from '../../domain/services/wallet.service';
 export class WalletController {
   constructor(private readonly walletService: WalletService) {}
 
+  listBonuses = async (req: Request, res: Response): Promise<void> => {
+    const cursor = typeof req.query.cursor === 'string' ? req.query.cursor : undefined;
+    sendSuccess(res, await this.walletService.listBonuses(req.user!.sub, cursor));
+  };
+
+  markBonusRead = async (req: Request, res: Response): Promise<void> => {
+    await this.walletService.markBonusRead(req.user!.sub, req.params.bonusId);
+    res.sendStatus(204);
+  };
+
   getBalance = async (req: Request, res: Response): Promise<void> => {
     const data = await this.walletService.getBalance(req.user!.sub);
     sendSuccess(res, data);

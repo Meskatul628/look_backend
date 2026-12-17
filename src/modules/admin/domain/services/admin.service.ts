@@ -301,6 +301,7 @@ export class AdminService {
     this.realtime.emitToUser(updated.id, SocketEvents.WALLET_BALANCE_UPDATED, {
       diamonds: updated.diamonds,
       beans: updated.beans,
+      ...(input.bonusId ? { bonusId: input.bonusId } : {}),
     });
     return updated;
   }

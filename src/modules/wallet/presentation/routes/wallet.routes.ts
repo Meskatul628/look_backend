@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { z } from 'zod';
 import { authMiddleware } from '@core/middleware/auth.middleware';
 import { validateRequest } from '@core/middleware/validate.middleware';
 import { asyncHandler } from '@core/utils/async-handler';
@@ -18,6 +19,16 @@ export function createWalletRoutes(controller: WalletController): Router {
   const orderParams = objectIdParamSchema('orderId');
 
   router.get('/wallet/balance', asyncHandler(controller.getBalance));
+  router.get(
+    '/wallet/bonuses',
+    validateRequest({ query: z.object({ cursor: z.string().uuid().optional() }) }),
+    asyncHandler(controller.listBonuses),
+  );
+  router.patch(
+    '/wallet/bonuses/:bonusId/read',
+    validateRequest({ params: z.object({ bonusId: z.string().uuid() }) }),
+    asyncHandler(controller.markBonusRead),
+  );
   router.get('/wallet/packages', asyncHandler(controller.getPackages));
   router.get('/topup/payment-methods', asyncHandler(controller.getPaymentMethods));
   router.post(

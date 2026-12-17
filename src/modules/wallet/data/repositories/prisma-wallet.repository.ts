@@ -7,6 +7,7 @@ import {
   CreateWithdrawInput,
   SendGiftInput,
   WalletBalanceEntity,
+  WalletBonusInbox,
 } from '../../domain/entities/wallet.entity';
 import { IWalletRepository } from '../../domain/repositories/wallet.repository';
 import {
@@ -31,6 +32,38 @@ export class PrismaWalletRepository implements IWalletRepository {
     protected readonly prisma: PrismaClient,
     protected readonly realtimePublisher?: IRealtimePublisher,
   ) {}
+
+  async listBonuses(userId: string, cursor?: string): Promise<WalletBonusInbox> {
+    const pageSize = 30;
+    const filter = { userId };
+    if (cursor) {
+      const owned = await this.prisma.walletBonus.findFirst({
+        where: { ...filter, id: cursor },
+        select: { id: true },
+      });
+      if (!owned) throw new NotFoundError('Wallet bonus not found');
+    }
+
+    const [rows, unread] = await Promise.all([
+      this.prisma.walletBonus.findMany({
+        where: filter,
+        ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        take: pageSize + 1,
+        select: { id: true, diamonds: true, beans: true, createdAt: true, readAt: true },
+      }),
+      this.prisma.walletBonus.count({ where: { ...filter, readAt: null } }),
+    ]);
+    const items = rows.slice(0, pageSize);
+    return { items, unread, nextCursor: rows.length > pageSize ? items[pageSize - 1].id : null };
+  }
+
+  async markBonusRead(userId: string, bonusId: string): Promise<void> {
+    await this.prisma.walletBonus.updateMany({
+      where: { id: bonusId, userId, readAt: null },
+      data: { readAt: new Date() },
+    });
+  }
 
   async getBalance(userId: string): Promise<WalletBalanceEntity> {
     const cleanUserId = assertValidObjectId(userId, 'userId');

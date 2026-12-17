@@ -57,6 +57,7 @@ export interface UpdateAdminUserVipInput {
 }
 
 export interface UpdateAdminUserWalletInput {
+  bonusId?: string;
   diamonds?: number;
   beans?: number;
   diamondsDelta?: number;

@@ -1,6 +1,6 @@
 import request from 'supertest';
 import { describe, expect, it, vi } from 'vitest';
-import { PrismaClient, UserRole } from '@prisma/client';
+import { PrismaClient, UserRole, WalletBonus } from '@prisma/client';
 import { signAccessToken } from '@core/utils/jwt';
 import { createApp } from '../src/app';
 import { createContainer } from '../src/core/di/container';
@@ -49,19 +49,13 @@ describe('Admin Users Management, Search, Timed Suspend & Permanent Ban Integrat
     const revokeMany = vi.fn().mockResolvedValue({ count: 1 });
     const walletUpsert = vi
       .fn()
-      .mockImplementation(
-        async ({
-          update,
-        }: {
-          update: { diamonds: number; beans: number };
-        }) => {
-          state.wallet = {
-            diamonds: update.diamonds,
-            beans: update.beans,
-          };
-          return { userId: targetId, ...state.wallet };
-        },
-      );
+      .mockImplementation(async ({ update }: { update: { diamonds: number; beans: number } }) => {
+        state.wallet = {
+          diamonds: update.diamonds,
+          beans: update.beans,
+        };
+        return { userId: targetId, ...state.wallet };
+      });
     const walletTxCreate = vi.fn().mockResolvedValue({});
 
     const userDelegate = {
@@ -80,35 +74,71 @@ describe('Admin Users Management, Search, Timed Suspend & Permanent Ban Integrat
         if (where.id === targetId) return { ...state };
         return null;
       }),
-      update: vi
-        .fn()
-        .mockImplementation(
-          async ({
-            data,
-          }: {
-            data: Partial<typeof state>;
-          }) => {
-            if (data.isBanned !== undefined) state.isBanned = data.isBanned;
-            if (data.suspendedUntil !== undefined) state.suspendedUntil = data.suspendedUntil;
-            if (data.role !== undefined) state.role = data.role;
-            if (data.isVip !== undefined) state.isVip = data.isVip;
-            if (data.vipTier !== undefined) state.vipTier = data.vipTier;
-            if (data.isOnline !== undefined) state.isOnline = data.isOnline;
-            return { ...state };
-          },
-        ),
+      update: vi.fn().mockImplementation(async ({ data }: { data: Partial<typeof state> }) => {
+        if (data.isBanned !== undefined) state.isBanned = data.isBanned;
+        if (data.suspendedUntil !== undefined) state.suspendedUntil = data.suspendedUntil;
+        if (data.role !== undefined) state.role = data.role;
+        if (data.isVip !== undefined) state.isVip = data.isVip;
+        if (data.vipTier !== undefined) state.vipTier = data.vipTier;
+        if (data.isOnline !== undefined) state.isOnline = data.isOnline;
+        return { ...state };
+      }),
+    };
+
+    const bonuses = new Map<string, WalletBonus>();
+    const walletBonus = {
+      findUnique: vi.fn(
+        async ({ where }: { where: { id: string } }) => bonuses.get(where.id) ?? null,
+      ),
+      create: vi.fn(async ({ data }: { data: Omit<WalletBonus, 'createdAt'> }) => {
+        const bonus = { ...data, createdAt: now };
+        bonuses.set(bonus.id, bonus);
+        return bonus;
+      }),
+      findMany: vi.fn(async ({ where }: { where: { userId: string } }) =>
+        [...bonuses.values()]
+          .filter((item) => item.userId === where.userId)
+          .map(({ id, diamonds, beans, readAt, createdAt }) => ({
+            id,
+            diamonds,
+            beans,
+            readAt,
+            createdAt,
+          })),
+      ),
+      count: vi.fn(
+        async ({ where }: { where: { userId: string } }) =>
+          [...bonuses.values()].filter((item) => item.userId === where.userId && !item.readAt)
+            .length,
+      ),
+      updateMany: vi.fn(
+        async ({
+          where,
+          data,
+        }: {
+          where: { userId: string; id: string };
+          data: { readAt: Date };
+        }) => {
+          const item = bonuses.get(where.id);
+          if (item?.userId !== where.userId || item.readAt) return { count: 0 };
+          item.readAt = data.readAt;
+          return { count: 1 };
+        },
+      ),
     };
 
     const txClient = {
       user: userDelegate,
       wallet: { upsert: walletUpsert },
       walletTransaction: { create: walletTxCreate },
+      walletBonus,
     };
 
     const mockPrisma = {
       user: userDelegate,
       wallet: { upsert: walletUpsert },
       walletTransaction: { create: walletTxCreate },
+      walletBonus,
       refreshToken: {
         updateMany: revokeMany,
       },
@@ -258,5 +288,73 @@ describe('Admin Users Management, Search, Timed Suspend & Permanent Ban Integrat
       .set('Authorization', `Bearer ${adminToken}`)
       .send({ diamonds: 100, diamondsDelta: 50 });
     expect(conflictRes.status).toBe(400);
+  });
+
+  it('adds an admin bonus once and keeps the notification private and readable', async () => {
+    const { app, state, walletTxCreate, emitToUser } = buildTestApp();
+    const bonusId = 'f08642dd-6f34-4cef-9502-9ed479245b0d';
+    const grantUrl = `/api/v1/admin/users/${targetId}/wallet/bonuses`;
+    const inboxUrl = '/api/v1/wallet/bonuses';
+    const grant = { bonusId, diamondsDelta: 500, beansDelta: 200 };
+    const auth = (token: string) => `Bearer ${token}`;
+
+    await request(app).post(grantUrl).set('Authorization', auth(userToken)).send(grant).expect(403);
+    await request(app)
+      .post(grantUrl)
+      .set('Authorization', auth(adminToken))
+      .send({ ...grant, diamondsDelta: -1 })
+      .expect(400);
+
+    const result = await request(app)
+      .post(grantUrl)
+      .set('Authorization', auth(adminToken))
+      .send(grant)
+      .expect(200);
+    expect(result.body.data).toMatchObject({ diamonds: 4500, beans: 7200 });
+    await request(app)
+      .post(grantUrl)
+      .set('Authorization', auth(adminToken))
+      .send(grant)
+      .expect(200);
+    expect(state.wallet).toEqual({ diamonds: 4500, beans: 7200 });
+    expect(walletTxCreate).toHaveBeenCalledTimes(2);
+    expect(emitToUser).toHaveBeenCalledWith(targetId, 'wallet:balance_updated', {
+      bonusId,
+      diamonds: 4500,
+      beans: 7200,
+    });
+
+    const before = await request(app)
+      .get(inboxUrl)
+      .set('Authorization', auth(userToken))
+      .expect(200);
+    expect(before.body.data).toMatchObject({
+      unread: 1,
+      items: [{ id: bonusId, diamonds: 500, beans: 200, readAt: null }],
+    });
+    const other = await request(app)
+      .get(inboxUrl)
+      .set('Authorization', auth(adminToken))
+      .expect(200);
+    expect(other.body.data).toMatchObject({ unread: 0, items: [] });
+    await request(app)
+      .patch(`${inboxUrl}/${bonusId}/read`)
+      .set('Authorization', auth(adminToken))
+      .expect(204);
+    const stillUnread = await request(app)
+      .get(inboxUrl)
+      .set('Authorization', auth(userToken))
+      .expect(200);
+    expect(stillUnread.body.data.unread).toBe(1);
+    await request(app)
+      .patch(`${inboxUrl}/${bonusId}/read`)
+      .set('Authorization', auth(userToken))
+      .expect(204);
+    const after = await request(app)
+      .get(inboxUrl)
+      .set('Authorization', auth(userToken))
+      .expect(200);
+    expect(after.body.data.unread).toBe(0);
+    expect(after.body.data.items[0].readAt).toBeTruthy();
   });
 });

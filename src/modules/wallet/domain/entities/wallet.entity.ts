@@ -1,3 +1,15 @@
+export interface WalletBonusInbox {
+  items: {
+    id: string;
+    diamonds: number;
+    beans: number;
+    createdAt: Date;
+    readAt: Date | null;
+  }[];
+  unread: number;
+  nextCursor: string | null;
+}
+
 export interface WalletBalanceEntity {
   diamonds: number;
   beans: number;

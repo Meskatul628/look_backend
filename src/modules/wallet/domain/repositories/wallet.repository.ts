@@ -3,9 +3,12 @@ import {
   CreateWithdrawInput,
   SendGiftInput,
   WalletBalanceEntity,
+  WalletBonusInbox,
 } from '../entities/wallet.entity';
 
 export interface IWalletRepository {
+  listBonuses(userId: string, cursor?: string): Promise<WalletBonusInbox>;
+  markBonusRead(userId: string, bonusId: string): Promise<void>;
   getBalance(userId: string): Promise<WalletBalanceEntity>;
   getPackages(category?: 'Gold' | 'Silver' | 'Diamond'): Promise<unknown[]>;
   getPaymentMethods(): Promise<unknown[]>;

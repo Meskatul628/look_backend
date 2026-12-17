@@ -31,6 +31,7 @@ import {
   updateAdminUserRoleSchema,
   updateAdminUserVipSchema,
   updateAdminUserWalletSchema,
+  grantAdminUserWalletBonusSchema,
   updateAdminWithdrawConfigSchema,
   upsertAdminPaymentMethodSchema,
 } from '../validators/admin.validator';
@@ -190,6 +191,12 @@ export function createAdminRoutes(
   router.patch(
     '/users/:userId/wallet',
     validateRequest({ params: userParams, body: updateAdminUserWalletSchema }),
+    asyncHandler(controller.updateUserWallet),
+  );
+
+  router.post(
+    '/users/:userId/wallet/bonuses',
+    validateRequest({ params: userParams, body: grantAdminUserWalletBonusSchema }),
     asyncHandler(controller.updateUserWallet),
   );
 

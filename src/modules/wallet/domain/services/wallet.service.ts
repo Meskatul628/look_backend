@@ -8,6 +8,14 @@ import { IWalletRepository } from '../repositories/wallet.repository';
 export class WalletService {
   constructor(private readonly walletRepo: IWalletRepository) {}
 
+  listBonuses(userId: string, cursor?: string) {
+    return this.walletRepo.listBonuses(userId, cursor);
+  }
+
+  markBonusRead(userId: string, bonusId: string) {
+    return this.walletRepo.markBonusRead(userId, bonusId);
+  }
+
   getBalance(userId: string) {
     return this.walletRepo.getBalance(userId);
   }
