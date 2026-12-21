@@ -1,3 +1,4 @@
+import { publicLevelWalletSelect, publicUserLevel } from '@core/utils/public-user-level';
 import { PrismaClient, TopUpStatus, WalletTxType, WithdrawStatus } from '@prisma/client';
 import { RankingEntryEntity } from '../../domain/entities/ranking.entity';
 import { IRankingRepository } from '../../domain/repositories/ranking.repository';
@@ -30,7 +31,7 @@ export class PrismaRankingRepository implements IRankingRepository {
           id: { in: grouped.map((g) => g.recipientId) },
           OR: [{ isBanned: false }, { isBanned: null }, { isBanned: { isSet: false } }],
         },
-        select: { id: true, name: true, level: true, avatarUrl: true },
+        select: { id: true, name: true, level: true, wallet: publicLevelWalletSelect, avatarUrl: true },
       });
       const userMap = new Map(users.map((u) => [u.id, u]));
 
@@ -43,7 +44,7 @@ export class PrismaRankingRepository implements IRankingRepository {
           rank: entries.length + 1,
           userId: user.id,
           name: user.name,
-          level: user.level,
+          level: publicUserLevel(user),
           score: score.toLocaleString('en-US'),
           avatarUrl: user.avatarUrl,
         });
@@ -141,7 +142,7 @@ export class PrismaRankingRepository implements IRankingRepository {
         id: { in: rankedIds },
         OR: [{ isBanned: false }, { isBanned: null }, { isBanned: { isSet: false } }],
       },
-      select: { id: true, name: true, level: true, avatarUrl: true },
+      select: { id: true, name: true, level: true, wallet: publicLevelWalletSelect, avatarUrl: true },
     });
     const userMap = new Map(users.map((u) => [u.id, u]));
 
@@ -155,7 +156,7 @@ export class PrismaRankingRepository implements IRankingRepository {
         rank: entries.length + 1,
         userId: user.id,
         name: user.name,
-        level: user.level,
+        level: publicUserLevel(user),
         score: score.toLocaleString('en-US'),
         avatarUrl: user.avatarUrl,
       });

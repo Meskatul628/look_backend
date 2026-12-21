@@ -1,3 +1,4 @@
+import { publicLevelWalletSelect, publicUserLevel } from '@core/utils/public-user-level';
 import { Prisma, PrismaClient } from '@prisma/client';
 import { BadRequestError, NotFoundError } from '@core/errors/app-error';
 import { OBJECT_ID_REGEX } from '@core/validators/common.validator';
@@ -121,8 +122,13 @@ export class PrismaDiscoverRepository implements IDiscoverRepository {
 
     const roomWhere: Prisma.LiveRoomWhereInput = {
       status: 'LIVE',
-      // Hosts in a private call are busy: hide them from Home.
-      OR: [{ privateCallUserId: null }, { privateCallUserId: { isSet: false } }],
+      // Standalone private-only calls stay hidden; public live hosts remain visible with story fallback.
+      OR: [
+        { privateCallUserId: null },
+        { privateCallUserId: { isSet: false } },
+        { channelName: { startsWith: 'tuki_live_' } },
+        { channelName: { startsWith: 'tuki_party_' } },
+      ],
       hostId: {
         notIn: Array.from(excludedIds),
         ...(input.tab === 'following' ? { in: Array.from(followingSet) } : {}),
@@ -154,6 +160,7 @@ export class PrismaDiscoverRepository implements IDiscoverRepository {
               country: true,
               countryFlag: true,
               level: true,
+              wallet: publicLevelWalletSelect,
               callCoinsPerMinute: true,
             },
           })
@@ -188,7 +195,7 @@ export class PrismaDiscoverRepository implements IDiscoverRepository {
         name: host.name,
         flag: room.countryFlag || host.countryFlag,
         coinsPerMinute: room.coinsPerMinute,
-        level: host.level,
+        level: publicUserLevel(host),
         live: true,
         mode: room.mode,
         isPkActive: room.isPkActive,
@@ -230,6 +237,7 @@ export class PrismaDiscoverRepository implements IDiscoverRepository {
           country: true,
           countryFlag: true,
           level: true,
+          wallet: publicLevelWalletSelect,
           callCoinsPerMinute: true,
         },
       });
@@ -261,7 +269,7 @@ export class PrismaDiscoverRepository implements IDiscoverRepository {
           name: user.name,
           flag: user.countryFlag,
           coinsPerMinute: user.callCoinsPerMinute,
-          level: user.level,
+          level: publicUserLevel(user),
           live: true,
           mode: room.mode,
           isPkActive: room.isPkActive,
@@ -302,6 +310,7 @@ export class PrismaDiscoverRepository implements IDiscoverRepository {
           avatarUrl: true,
           countryFlag: true,
           level: true,
+          wallet: publicLevelWalletSelect,
           callCoinsPerMinute: true,
         },
       }),
@@ -322,7 +331,7 @@ export class PrismaDiscoverRepository implements IDiscoverRepository {
       name: host.name,
       flag: activeRoom?.countryFlag || host.countryFlag,
       coinsPerMinute: activeRoom?.coinsPerMinute ?? host.callCoinsPerMinute,
-      level: host.level,
+      level: publicUserLevel(host),
       live: Boolean(activeRoom),
       mode: activeRoom?.mode ?? 'live',
       isPkActive: activeRoom?.isPkActive ?? false,

@@ -1,5 +1,6 @@
+import crypto from 'node:crypto';
 import { ErrorCodes } from '@core/constants/error-codes';
-import { AppError, ForbiddenError } from '@core/errors/app-error';
+import { AppError, BadRequestError, ForbiddenError, NotFoundError } from '@core/errors/app-error';
 import { ILiveTokenProvider, LiveRole } from '@core/interfaces/live-token-provider';
 import { IRealtimePublisher } from '@core/interfaces/realtime-publisher';
 import { SocketEvents } from '@core/socket/socket-events';
@@ -10,12 +11,47 @@ import { ILiveRepository } from '../repositories/live.repository';
 
 /** A leave from a PK opponent this soon after the PK started is ignored. */
 const PK_JOIN_GRACE_MS = 15_000;
+const RANDOM_CALL_RING_MS = 20_000;
+
+interface RandomCallCandidate {
+  id: string;
+  name: string;
+  avatarUrl: string | null;
+  callRate: number;
+}
+
+interface RandomCallSession {
+  sessionId: string;
+  callerId: string;
+  callerName: string;
+  callerAvatar: string | null;
+  candidates: RandomCallCandidate[];
+  index: number;
+  status: 'RINGING' | 'CANCELLED' | 'ACCEPTED' | 'NO_ANSWER';
+  timer?: NodeJS.Timeout;
+}
+
+interface PendingCohostCall {
+  roomId: string;
+  callerId: string;
+  callerName: string;
+  callerAvatar: string | null;
+  targetUserId: string;
+  callRate: number;
+}
 
 export class LiveService {
+  private readonly pendingCohostCalls = new Map<string, PendingCohostCall>();
+  private readonly cohostPrivateRooms = new Map<
+    string,
+    { oldRoomId: string; cohostId: string }
+  >();
+  private readonly randomCallSessions = new Map<string, RandomCallSession>();
   constructor(
     private readonly liveRepo: ILiveRepository,
     private readonly liveTokenProvider: ILiveTokenProvider,
     private readonly realtimePublisher?: IRealtimePublisher,
+    private readonly isUserOnline?: (userId: string) => boolean,
   ) {}
 
   listRooms(mode?: 'live' | 'party', page = 1, limit = 20) {
@@ -37,12 +73,17 @@ export class LiveService {
       status: 'LIVE',
     });
     const agoraUid = agoraUidFromUserId(hostId);
-    const token = await this.liveTokenProvider.generateRtcToken({
-      channelName: room.channelName,
-      uid: agoraUid,
-      role: 'publisher',
-    });
-    return { room, token, agoraUid };
+    const [token, topFan] = await Promise.all([
+      this.liveTokenProvider.generateRtcToken({
+        channelName: room.channelName,
+        uid: agoraUid,
+        role: 'publisher',
+      }),
+      this.liveRepo.getTopFanForHost
+        ? this.liveRepo.getTopFanForHost(hostId).catch(() => null)
+        : Promise.resolve(null),
+    ]);
+    return { room, token, agoraUid, topFan };
   }
 
   async joinRoom(userId: string, roomId: string) {
@@ -56,14 +97,40 @@ export class LiveService {
     const guests = this.liveRepo.listGuests
       ? await this.liveRepo.listGuests(room.id)
       : { requests: [], activeGuests: [] };
+    const sender =
+      room.hostId !== userId && room.newlyJoined !== false
+        ? await this.liveRepo.getSenderSummary(userId).catch(() => null)
+        : null;
+    const joinedUser = sender
+      ? {
+          userId: sender.userId,
+          name: sender.userName,
+          avatarUrl: sender.userAvatar ?? null,
+          level: sender.userLevel,
+        }
+      : undefined;
     this.realtimePublisher?.emitToRoom?.(`live:${room.id}`, SocketEvents.LIVE_VIEWER_COUNT, {
       roomId: room.id,
       viewerCount: room.viewerCount,
+      ...(joinedUser ? { joinedUser } : {}),
     });
-    const recentComments = this.liveRepo.listComments
-      ? await this.liveRepo.listComments(room.id, 30).catch(() => [])
-      : [];
-    return { room, token, agoraUid, ...guests, recentComments };
+    const [recentComments, topFan] = await Promise.all([
+      this.liveRepo.listComments
+        ? this.liveRepo.listComments(room.id, 30).catch(() => [])
+        : Promise.resolve([]),
+      this.liveRepo.getTopFanForHost
+        ? this.liveRepo.getTopFanForHost(room.hostId).catch(() => null)
+        : Promise.resolve(null),
+    ]);
+    return {
+      room,
+      token,
+      agoraUid,
+      ...(joinedUser ? { joinedUser } : {}),
+      ...guests,
+      recentComments,
+      topFan,
+    };
   }
 
   async leaveRoom(userId: string, roomId: string) {
@@ -125,6 +192,26 @@ export class LiveService {
       hostId,
       status: 'ENDED',
     });
+    const tracked = this.cohostPrivateRooms.get(roomId);
+    if (tracked) {
+      this.cohostPrivateRooms.delete(roomId);
+      this.realtimePublisher?.emitToRoom?.(
+        `live:${tracked.oldRoomId}`,
+        SocketEvents.LIVE_COHOST_COMING_SOON,
+        {
+          roomId: tracked.oldRoomId,
+          userId: tracked.cohostId,
+          active: false,
+        },
+      );
+    }
+    if (res.resumedPublicRoomId) {
+      this.realtimePublisher?.emitToRoom?.(
+        `live:${res.resumedPublicRoomId}`,
+        SocketEvents.LIVE_PRIVATE_CALL,
+        { roomId: res.resumedPublicRoomId, active: false, userId: null },
+      );
+    }
     return res;
   }
 
@@ -230,7 +317,52 @@ export class LiveService {
     roomId: string,
     kind: 'MULTI' | 'SINGLE' = 'MULTI',
     callRate?: number,
+    targetUserId?: string,
   ) {
+    if (
+      kind === 'SINGLE' &&
+      targetUserId &&
+      this.liveRepo.getCohostCallCandidate
+    ) {
+      const cand = await this.liveRepo.getCohostCallCandidate(
+        roomId,
+        userId,
+        targetUserId,
+      );
+      if (!cand.isRoomHost) {
+        const key = `${roomId}:${userId}`;
+        this.pendingCohostCalls.set(key, {
+          roomId,
+          callerId: userId,
+          callerName: cand.callerName,
+          callerAvatar: cand.callerAvatar,
+          targetUserId,
+          callRate: cand.callRate,
+        });
+        this.realtimePublisher?.emitToUsers(
+          [targetUserId, userId],
+          SocketEvents.LIVE_COHOST_CALL_UPDATE,
+          {
+            roomId,
+            callerId: userId,
+            callerName: cand.callerName,
+            callerAvatar: cand.callerAvatar,
+            targetUserId,
+            callRate: cand.callRate,
+            action: 'requested',
+          },
+        );
+        const guests = this.liveRepo.listGuests
+          ? await this.liveRepo.listGuests(roomId)
+          : { requests: [], activeGuests: [] };
+        return {
+          requestId: `cohost_${userId}`,
+          status: 'PENDING',
+          targetUserId,
+          ...guests,
+        };
+      }
+    }
     const res = await this.liveRepo.requestMultiGuest(userId, roomId, kind);
     // A Live Now guest sets their own private-call price while joining.
     if (kind === 'MULTI' && callRate !== undefined && this.liveRepo.setUserCallRate) {
@@ -252,6 +384,25 @@ export class LiveService {
   }
 
   async cancelMultiGuest(userId: string, roomId: string) {
+    const key = `${roomId}:${userId}`;
+    const pending = this.pendingCohostCalls.get(key);
+    if (pending) {
+      this.pendingCohostCalls.delete(key);
+      this.realtimePublisher?.emitToUsers(
+        [pending.targetUserId, userId],
+        SocketEvents.LIVE_COHOST_CALL_UPDATE,
+        {
+          roomId,
+          callerId: userId,
+          targetUserId: pending.targetUserId,
+          action: 'cancelled',
+        },
+      );
+      const guests = this.liveRepo.listGuests
+        ? await this.liveRepo.listGuests(roomId)
+        : { requests: [], activeGuests: [] };
+      return { cancelled: true, ...guests };
+    }
     const res = await this.liveRepo.cancelMultiGuest(userId, roomId);
     const guests = this.liveRepo.listGuests
       ? await this.liveRepo.listGuests(roomId)
@@ -303,6 +454,95 @@ export class LiveService {
   }
 
   async approveMultiGuest(hostId: string, roomId: string, targetUserId: string) {
+    const key = `${roomId}:${targetUserId}`;
+    const pending = this.pendingCohostCalls.get(key);
+    if (pending && pending.targetUserId === hostId && this.liveRepo.createCohostPrivateCall) {
+      this.pendingCohostCalls.delete(key);
+      let res: Awaited<ReturnType<NonNullable<ILiveRepository['createCohostPrivateCall']>>>;
+      try {
+        res = await this.liveRepo.createCohostPrivateCall(roomId, hostId, targetUserId);
+      } catch (err) {
+        if (err instanceof AppError && err.code === ErrorCodes.INSUFFICIENT_BALANCE) {
+          this.realtimePublisher?.emitToUsers(
+            [hostId, targetUserId],
+            SocketEvents.LIVE_COHOST_CALL_UPDATE,
+            {
+              roomId,
+              callerId: targetUserId,
+              targetUserId: hostId,
+              action: 'rejected',
+              reason: 'insufficient_diamonds',
+            },
+          );
+        }
+        throw err;
+      }
+
+      const cohostUid = agoraUidFromUserId(res.cohostId);
+      const callerUid = agoraUidFromUserId(res.callerId);
+      const [cohostToken, callerToken] = await Promise.all([
+        this.liveTokenProvider.generateRtcToken({
+          channelName: res.newChannelName,
+          uid: cohostUid,
+          role: 'publisher',
+        }),
+        this.liveTokenProvider.generateRtcToken({
+          channelName: res.newChannelName,
+          uid: callerUid,
+          role: 'publisher',
+        }),
+      ]);
+
+      this.realtimePublisher?.emitToRoom?.(`live:${roomId}`, SocketEvents.LIVE_MULTI_GUEST_UPDATE, {
+        roomId,
+        userId: res.cohostId,
+        status: 'REMOVED',
+        action: 'removed',
+        ...res.oldRoomGuests,
+      });
+      this.realtimePublisher?.emitToRoom?.(`live:${roomId}`, SocketEvents.LIVE_PK_UPDATE, {
+        roomId,
+        isPkActive: false,
+        pkMode: false,
+        pkBattle: null,
+      });
+
+      this.realtimePublisher?.emitToUsers([res.cohostId], SocketEvents.LIVE_COHOST_CALL_ACCEPTED, {
+        oldRoomId: res.oldRoomId,
+        newRoomId: res.newRoomId,
+        newChannelName: res.newChannelName,
+        keepStage: res.keepStage,
+        role: 'host',
+        peerId: res.callerId,
+        peerName: res.callerName,
+        peerAvatar: res.callerAvatar,
+        peerAgoraUid: callerUid,
+        token: cohostToken.token,
+        agoraUid: cohostUid,
+        callRate: res.callRate,
+        initialEarnedBeans:
+          res.charge?.status === 'charged' ? res.charge.beansEarned : 0,
+        guests: res.privateGuests,
+      });
+      this.realtimePublisher?.emitToUsers([res.callerId], SocketEvents.LIVE_COHOST_CALL_ACCEPTED, {
+        oldRoomId: res.oldRoomId,
+        newRoomId: res.newRoomId,
+        newChannelName: res.newChannelName,
+        keepStage: res.keepStage,
+        role: 'caller',
+        peerId: res.cohostId,
+        peerName: res.cohostName,
+        peerAvatar: res.cohostAvatar,
+        peerAgoraUid: cohostUid,
+        token: callerToken.token,
+        agoraUid: callerUid,
+        callRate: res.callRate,
+        guests: res.privateGuests,
+      });
+      if (res.charge) this.emitBilling(res.charge);
+      return res.privateGuests;
+    }
+
     if (!this.liveRepo.approveMultiGuest) {
       throw new Error('Guest approval not supported');
     }
@@ -342,7 +582,17 @@ export class LiveService {
       roomId,
       active: change.active,
       userId: change.userId,
+      isPk: false,
+      keepStage: false,
     });
+    if (change.active) {
+      this.realtimePublisher?.emitToRoom?.(`live:${roomId}`, SocketEvents.LIVE_PK_UPDATE, {
+        roomId,
+        isPkActive: false,
+        pkMode: false,
+        pkBattle: null,
+      });
+    }
     this.realtimePublisher?.broadcast(SocketEvents.LIVE_ROOMS_UPDATED, {
       roomId,
       status: change.active ? 'PRIVATE_CALL' : 'LIVE',
@@ -454,6 +704,22 @@ export class LiveService {
   }
 
   async rejectMultiGuest(hostId: string, roomId: string, targetUserId: string) {
+    const key = `${roomId}:${targetUserId}`;
+    const pending = this.pendingCohostCalls.get(key);
+    if (pending && pending.targetUserId === hostId) {
+      this.pendingCohostCalls.delete(key);
+      this.realtimePublisher?.emitToUsers(
+        [hostId, targetUserId],
+        SocketEvents.LIVE_COHOST_CALL_UPDATE,
+        {
+          roomId,
+          callerId: targetUserId,
+          targetUserId: hostId,
+          action: 'rejected',
+        },
+      );
+      return this.listGuests(roomId);
+    }
     if (!this.liveRepo.rejectMultiGuest) {
       throw new Error('Guest rejection not supported');
     }
@@ -513,5 +779,262 @@ export class LiveService {
 
   getSenderSummary(userId: string) {
     return this.liveRepo.getSenderSummary(userId);
+  }
+
+  async startRandomCall(callerId: string) {
+    if (!this.liveRepo.findRandomCallCandidates) {
+      throw new Error('Random call not supported');
+    }
+    // Cancel any previous session by this caller.
+    for (const s of this.randomCallSessions.values()) {
+      if (s.callerId === callerId && s.status === 'RINGING') {
+        await this.cancelRandomCall(callerId, s.sessionId).catch(() => undefined);
+      }
+    }
+
+    const { caller, candidates } = await this.liveRepo.findRandomCallCandidates(callerId);
+    if (caller.diamonds <= 0) {
+      throw new BadRequestError(
+        'You need diamonds to make a random call',
+        ErrorCodes.INSUFFICIENT_BALANCE,
+        { required: 1, balance: 0 },
+      );
+    }
+
+    // Filter to users who are currently online (live socket presence or DB online flag)
+    // and not currently being rung by another random call session.
+    const activeTargetIds = new Set<string>();
+    for (const s of this.randomCallSessions.values()) {
+      if (s.status === 'RINGING') {
+        const cur = s.candidates[s.index];
+        if (cur) activeTargetIds.add(cur.id);
+      }
+    }
+
+    const onlineOpposite = candidates.filter(
+      (c) =>
+        !activeTargetIds.has(c.id) &&
+        (this.isUserOnline ? this.isUserOnline(c.id) : c.isOnline),
+    );
+    if (onlineOpposite.length === 0) {
+      throw new NotFoundError('No matching users are online right now');
+    }
+
+    const affordable = onlineOpposite.filter((c) => caller.diamonds >= c.callRate);
+    if (affordable.length === 0) {
+      const minRate = Math.min(...onlineOpposite.map((c) => c.callRate));
+      throw new BadRequestError(
+        `You need at least ${minRate} diamonds for a random call`,
+        ErrorCodes.INSUFFICIENT_BALANCE,
+        { required: minRate, balance: caller.diamonds },
+      );
+    }
+
+    // Shuffle candidates randomly (Fisher-Yates).
+    for (let i = affordable.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [affordable[i], affordable[j]] = [affordable[j], affordable[i]];
+    }
+
+    const sessionId = crypto.randomUUID();
+    const session: RandomCallSession = {
+      sessionId,
+      callerId: caller.id,
+      callerName: caller.name,
+      callerAvatar: caller.avatarUrl,
+      candidates: affordable,
+      index: 0,
+      status: 'RINGING',
+    };
+    this.randomCallSessions.set(sessionId, session);
+    this.ringCurrentRandomCandidate(session);
+
+    const first = session.candidates[0];
+    return {
+      sessionId,
+      status: session.status,
+      totalCandidates: session.candidates.length,
+      currentTarget: first
+        ? { id: first.id, name: first.name, avatarUrl: first.avatarUrl, callRate: first.callRate }
+        : null,
+    };
+  }
+
+  private ringCurrentRandomCandidate(session: RandomCallSession) {
+    if (session.timer) {
+      clearTimeout(session.timer);
+      session.timer = undefined;
+    }
+    if (session.status !== 'RINGING') return;
+    const target = session.candidates[session.index];
+    if (!target) {
+      session.status = 'NO_ANSWER';
+      this.randomCallSessions.delete(session.sessionId);
+      this.realtimePublisher?.emitToUsers([session.callerId], SocketEvents.LIVE_RANDOM_CALL_STATUS, {
+        sessionId: session.sessionId,
+        status: 'NO_ANSWER',
+      });
+      return;
+    }
+
+    const expiresAt = new Date(Date.now() + RANDOM_CALL_RING_MS).toISOString();
+    this.realtimePublisher?.emitToUsers([target.id], SocketEvents.LIVE_RANDOM_CALL_INCOMING, {
+      sessionId: session.sessionId,
+      callerId: session.callerId,
+      callerName: session.callerName,
+      callerAvatar: session.callerAvatar,
+      callRate: target.callRate,
+      expiresAt,
+    });
+    this.realtimePublisher?.emitToUsers([session.callerId], SocketEvents.LIVE_RANDOM_CALL_STATUS, {
+      sessionId: session.sessionId,
+      status: 'RINGING',
+      target: {
+        id: target.id,
+        name: target.name,
+        avatarUrl: target.avatarUrl,
+        callRate: target.callRate,
+      },
+      attempt: session.index + 1,
+      total: session.candidates.length,
+    });
+
+    session.timer = setTimeout(() => {
+      if (session.status !== 'RINGING') return;
+      this.realtimePublisher?.emitToUsers([target.id], SocketEvents.LIVE_RANDOM_CALL_ENDED, {
+        sessionId: session.sessionId,
+        reason: 'timeout',
+      });
+      session.index += 1;
+      this.ringCurrentRandomCandidate(session);
+    }, RANDOM_CALL_RING_MS);
+  }
+
+  async cancelRandomCall(callerId: string, sessionId: string) {
+    const session = this.randomCallSessions.get(sessionId);
+    if (!session || session.callerId !== callerId) {
+      return { cancelled: true };
+    }
+    if (session.timer) clearTimeout(session.timer);
+    const target = session.candidates[session.index];
+    session.status = 'CANCELLED';
+    this.randomCallSessions.delete(sessionId);
+    if (target) {
+      this.realtimePublisher?.emitToUsers([target.id], SocketEvents.LIVE_RANDOM_CALL_ENDED, {
+        sessionId,
+        reason: 'cancelled',
+      });
+    }
+    return { cancelled: true };
+  }
+
+  async declineRandomCall(userId: string, sessionId: string) {
+    const session = this.randomCallSessions.get(sessionId);
+    if (!session || session.status !== 'RINGING') {
+      return { declined: true };
+    }
+    const current = session.candidates[session.index];
+    if (!current || current.id !== userId) {
+      return { declined: true };
+    }
+    if (session.timer) {
+      clearTimeout(session.timer);
+      session.timer = undefined;
+    }
+    session.index += 1;
+    this.ringCurrentRandomCandidate(session);
+    return { declined: true };
+  }
+
+  async acceptRandomCall(userId: string, sessionId: string) {
+    if (!this.liveRepo.createRandomCallRoom) {
+      throw new Error('Random call not supported');
+    }
+    const session = this.randomCallSessions.get(sessionId);
+    if (!session || session.status !== 'RINGING') {
+      throw new NotFoundError('This random call has already ended');
+    }
+    const current = session.candidates[session.index];
+    if (!current || current.id !== userId) {
+      throw new ForbiddenError('This random call is no longer ringing you');
+    }
+    if (session.timer) {
+      clearTimeout(session.timer);
+      session.timer = undefined;
+    }
+    session.status = 'ACCEPTED';
+    this.randomCallSessions.delete(sessionId);
+
+    const res = await this.liveRepo.createRandomCallRoom(userId, session.callerId);
+    const receiverUid = agoraUidFromUserId(res.receiverId);
+    const callerUid = agoraUidFromUserId(res.callerId);
+
+    const [receiverToken, callerToken] = await Promise.all([
+      this.liveTokenProvider.generateRtcToken({
+        channelName: res.channelName,
+        uid: receiverUid,
+        role: 'publisher',
+      }),
+      this.liveTokenProvider.generateRtcToken({
+        channelName: res.channelName,
+        uid: callerUid,
+        role: 'publisher',
+      }),
+    ]);
+
+    const initialEarnedBeans =
+      res.charge.status === 'charged' ? res.charge.beansEarned : 0;
+
+    const receiverPayload = {
+      sessionId,
+      roomId: res.roomId,
+      channelName: res.channelName,
+      role: 'host',
+      peerId: res.callerId,
+      peerName: res.callerName,
+      peerAvatar: res.callerAvatar,
+      peerAgoraUid: callerUid,
+      token: receiverToken.token,
+      agoraUid: receiverUid,
+      callRate: res.callRate,
+      initialEarnedBeans,
+      guests: res.guests,
+    };
+
+    const callerPayload = {
+      sessionId,
+      roomId: res.roomId,
+      channelName: res.channelName,
+      role: 'caller',
+      peerId: res.receiverId,
+      peerName: res.receiverName,
+      peerAvatar: res.receiverAvatar,
+      peerAgoraUid: receiverUid,
+      token: callerToken.token,
+      agoraUid: callerUid,
+      callRate: res.callRate,
+      initialEarnedBeans: 0,
+      guests: res.guests,
+    };
+
+    this.realtimePublisher?.emitToUsers(
+      [res.callerId],
+      SocketEvents.LIVE_RANDOM_CALL_ACCEPTED,
+      callerPayload,
+    );
+    this.realtimePublisher?.emitToUsers(
+      [res.receiverId],
+      SocketEvents.LIVE_RANDOM_CALL_ACCEPTED,
+      receiverPayload,
+    );
+    if (res.pausedPublicRoomId) {
+      this.realtimePublisher?.emitToRoom?.(
+        `live:${res.pausedPublicRoomId}`,
+        SocketEvents.LIVE_PRIVATE_CALL,
+        { roomId: res.pausedPublicRoomId, active: true, userId: res.callerId },
+      );
+    }
+    this.emitBilling(res.charge);
+    return receiverPayload;
   }
 }

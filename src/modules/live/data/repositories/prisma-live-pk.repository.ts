@@ -1,3 +1,4 @@
+import { publicLevelWalletSelect, publicUserLevel } from '@core/utils/public-user-level';
 import { PkBattle, PrismaClient } from '@prisma/client';
 import { BadRequestError, ForbiddenError, NotFoundError } from '@core/errors/app-error';
 import { assertLiveObjectId } from './prisma-live-interactions.helper';
@@ -31,15 +32,16 @@ export interface PkEndResult {
   reason: string;
 }
 
-const userSelect = { id: true, name: true, avatarUrl: true, level: true } as const;
+const userSelect = { id: true, name: true, avatarUrl: true, level: true, wallet: publicLevelWalletSelect } as const;
 
 function toSummary(u: {
   id: string;
   name: string;
   avatarUrl: string | null;
   level: number;
+  wallet?: { diamonds: number } | null;
 }): PkUserSummary {
-  return { id: u.id, name: u.name, avatarUrl: u.avatarUrl ?? null, level: u.level };
+  return { id: u.id, name: u.name, avatarUrl: u.avatarUrl ?? null, level: publicUserLevel(u) };
 }
 
 /**

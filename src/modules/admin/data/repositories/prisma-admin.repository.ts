@@ -1188,6 +1188,21 @@ export class PrismaAdminRepository implements IAdminRepository {
       });
       if (!user) throw new NotFoundError('User not found');
 
+      if (input.bonusId) {
+        const existingBonus = await tx.walletBonus.findUnique({ where: { id: input.bonusId } });
+        if (existingBonus) {
+          if (
+            existingBonus.userId !== targetUserId ||
+            existingBonus.adminId !== actorUserId ||
+            existingBonus.diamonds !== input.diamondsDelta ||
+            existingBonus.beans !== input.beansDelta
+          ) {
+            throw new ConflictError('This bonus ID was already used for another grant');
+          }
+          return this.toAdminUserEntity(user);
+        }
+      }
+
       const currentDiamonds = user.wallet?.diamonds ?? 0;
       const currentBeans = user.wallet?.beans ?? 0;
 
@@ -1227,7 +1242,20 @@ export class PrismaAdminRepository implements IAdminRepository {
 
       const diffDiamonds = updatedWallet.diamonds - currentDiamonds;
       const diffBeans = updatedWallet.beans - currentBeans;
-      const cleanNote = input.note?.trim();
+      const cleanNote = input.bonusId ? 'Admin wallet bonus' : input.note?.trim();
+
+      if (input.bonusId) {
+        await tx.walletBonus.create({
+          data: {
+            id: input.bonusId,
+            userId: targetUserId,
+            adminId: actorUserId,
+            diamonds: diffDiamonds,
+            beans: diffBeans,
+            readAt: null,
+          },
+        });
+      }
 
       if (diffDiamonds !== 0) {
         await tx.walletTransaction.create({

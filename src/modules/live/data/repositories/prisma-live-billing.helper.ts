@@ -1,6 +1,7 @@
 import { PrismaClient } from '@prisma/client';
-import { EconomyConstants } from '@core/constants/economy';
+import { EconomyConstants, splitHostAndAdminShare } from '@core/constants/economy';
 import { runTxWithRetry } from '@core/utils/prisma-tx';
+import { creditAdminShare } from '../../../wallet/data/repositories/admin-commission.helper';
 
 /** Length of one billed period for Live Now guests. */
 export const GUEST_BILLING_PERIOD_MS = 60_000;
@@ -95,7 +96,10 @@ export async function chargeGuestMinute(
         data: { historicalConsumption: { increment: rate } },
       });
 
-      const beansEarned = rate * EconomyConstants.GIFT_DIAMOND_TO_BEAN_RATIO;
+      const { hostBeans: beansEarned, adminShare } = splitHostAndAdminShare(
+        rate,
+        EconomyConstants.CALL_RECEIVER_SHARE_PERCENT,
+      );
       const hostWallet = await tx.wallet.upsert({
         where: { userId: room.hostId },
         update: { beans: { increment: beansEarned } },
@@ -130,6 +134,13 @@ export async function chargeGuestMinute(
           },
         ],
       });
+
+      await creditAdminShare(
+        tx,
+        adminShare,
+        ref,
+        `Admin 50% share from call in room ${room.id} (1 min)`,
+      );
 
       return {
         status: 'charged' as const,

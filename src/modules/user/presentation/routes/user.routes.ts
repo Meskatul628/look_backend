@@ -14,6 +14,7 @@ import { UserController } from '../controllers/user.controller';
 import {
   changePasswordSchema,
   reportUserSchema,
+  updateCallRateSchema,
   updateProfileSchema,
 } from '../validators/user.validator';
 
@@ -43,6 +44,11 @@ export function createUserRoutes(controller: UserController): Router {
     asyncHandler(controller.changePassword),
   );
   router.get('/user/blocks', asyncHandler(controller.getBlockedUsers));
+  router.put(
+    '/user/call-rate',
+    validateRequest({ body: updateCallRateSchema }),
+    asyncHandler(controller.updateCallRate),
+  );
 
   router.get(
     '/users/:userId/profile',

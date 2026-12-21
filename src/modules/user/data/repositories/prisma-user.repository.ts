@@ -1,3 +1,4 @@
+import { publicUserLevel } from '@core/utils/public-user-level';
 import { PrismaClient } from '@prisma/client';
 import { BadRequestError, ForbiddenError, NotFoundError } from '@core/errors/app-error';
 import { IStorageProvider } from '@core/interfaces/storage-provider';
@@ -48,6 +49,7 @@ export class PrismaUserRepository implements IUserRepository {
     likesCount: number;
     referralCode: string;
     role?: string;
+    callCoinsPerMinute?: number;
     wallet: { diamonds: number; beans: number } | null;
   }): UserProfileEntity {
     return {
@@ -71,6 +73,7 @@ export class PrismaUserRepository implements IUserRepository {
       likesCount: user.likesCount,
       referralCode: user.referralCode,
       role: user.role ?? 'USER',
+      callCoinsPerMinute: user.callCoinsPerMinute ?? 60,
       diamonds: user.wallet?.diamonds ?? 0,
       beans: user.wallet?.beans ?? 0,
     };
@@ -194,6 +197,7 @@ export class PrismaUserRepository implements IUserRepository {
 
     return {
       ...this.toProfileEntity(user),
+      level: publicUserLevel(user),
       isFollowing: Boolean(follow),
       postsCount,
     };
@@ -293,5 +297,19 @@ export class PrismaUserRepository implements IUserRepository {
     details?: string,
   ): Promise<{ reportId: string; status: string }> {
     return this.social.reportUser(reporterId, targetUserId, reason, details);
+  }
+
+  async updateCallRate(
+    userId: string,
+    callCoinsPerMinute: number,
+  ): Promise<{ callCoinsPerMinute: number }> {
+    assertUserObjectId(userId, 'userId');
+    const safeRate = Math.min(100_000, Math.max(1, Math.round(callCoinsPerMinute)));
+    const updated = await this.prisma.user.update({
+      where: { id: userId },
+      data: { callCoinsPerMinute: safeRate },
+      select: { callCoinsPerMinute: true },
+    });
+    return { callCoinsPerMinute: updated.callCoinsPerMinute };
   }
 }

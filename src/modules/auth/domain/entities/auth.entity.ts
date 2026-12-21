@@ -35,6 +35,9 @@ export interface RegisterInput {
   referralCode?: string;
 }
 
+export type GoogleProfileInput = Omit<RegisterInput, 'email' | 'password'>;
+export type GoogleLoginResult = AuthSessionResult | { profileRequired: true; name: string };
+
 export interface RegisterResult {
   id: string;
   userId: string;

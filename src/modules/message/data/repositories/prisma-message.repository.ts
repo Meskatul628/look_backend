@@ -78,7 +78,7 @@ export class PrismaMessageRepository implements IMessageRepository {
     );
     const convIds = visibleConversations.map((c) => c.id);
 
-    const [peers, unreadMessages, latestOutgoingMessages] = await Promise.all([
+    const [peers, unreadMessages, latestOutgoingMessages, activityMap] = await Promise.all([
       this.prisma.user.findMany({ where: { id: { in: peerIds } }, select: PEER_SELECT }),
       this.prisma.chatMessage.findMany({
         where: { conversationId: { in: convIds }, senderId: { not: userId }, isRead: false },
@@ -89,6 +89,7 @@ export class PrismaMessageRepository implements IMessageRepository {
         orderBy: { createdAt: 'desc' },
         select: { conversationId: true, isRead: true, deliveredAt: true },
       }),
+      this.getPeerActivityStatuses(peerIds),
     ]);
 
     const peerMap = new Map(peers.map((p) => [p.id, p]));
@@ -119,7 +120,7 @@ export class PrismaMessageRepository implements IMessageRepository {
 
       results.push({
         conversationId: conv.id,
-        peer: toPeerEntity(peer, this.presence.isUserOnline(peer.id)),
+        peer: toPeerEntity(peer, this.presence.isUserOnline(peer.id), activityMap.get(peer.id)),
         lastMessage: conv.lastMessage,
         lastMessageSenderId: conv.lastMessageSenderId ?? null,
         lastMessageIsRead: isLastMine ? Boolean(lastOutgoing?.isRead) : true,
@@ -170,7 +171,10 @@ export class PrismaMessageRepository implements IMessageRepository {
       select: PEER_SELECT,
     });
 
-    return users.map((u) => toPeerEntity(u, this.presence.isUserOnline(u.id)));
+    const activityMap = await this.getPeerActivityStatuses(users.map((u) => u.id));
+    return users.map((u) =>
+      toPeerEntity(u, this.presence.isUserOnline(u.id), activityMap.get(u.id)),
+    );
   }
 
   async getMessages(
@@ -189,7 +193,7 @@ export class PrismaMessageRepository implements IMessageRepository {
       throw new ForbiddenError('Messaging is unavailable for this user');
     }
 
-    const [conversation, msgBlocks] = await Promise.all([
+    const [conversation, msgBlocks, activityMap] = await Promise.all([
       this.prisma.conversation.findFirst({
         where: { AND: [{ participantIds: { has: userId } }, { participantIds: { has: peerId } }] },
       }),
@@ -202,6 +206,7 @@ export class PrismaMessageRepository implements IMessageRepository {
         },
         select: { blockerId: true },
       }) ?? Promise.resolve([]),
+      this.getPeerActivityStatuses([peerId]),
     ]);
 
     const isMessageBlockedByMe = msgBlocks.some((b) => b.blockerId === userId);
@@ -210,7 +215,7 @@ export class PrismaMessageRepository implements IMessageRepository {
     if (!conversation) {
       return {
         conversationId: '',
-        peer: toPeerEntity(peer, this.presence.isUserOnline(peer.id)),
+        peer: toPeerEntity(peer, this.presence.isUserOnline(peer.id), activityMap.get(peer.id)),
         messages: [],
         hasMore: false,
         isMessageBlockedByMe,
@@ -233,7 +238,7 @@ export class PrismaMessageRepository implements IMessageRepository {
 
     return {
       conversationId: conversation.id,
-      peer: toPeerEntity(peer, this.presence.isUserOnline(peer.id)),
+      peer: toPeerEntity(peer, this.presence.isUserOnline(peer.id), activityMap.get(peer.id)),
       messages: sliced.map((m) => toChatMessageEntity(m, m.senderId === userId ? peerId : userId)),
       hasMore,
       isMessageBlockedByMe,
@@ -346,5 +351,70 @@ export class PrismaMessageRepository implements IMessageRepository {
       where: { blockerId: userId, blockedUserId: peerId },
     });
     return { unblocked: true };
+  }
+
+  private async getPeerActivityStatuses(
+    userIds: string[],
+  ): Promise<Map<string, 'live' | 'party' | 'busy'>> {
+    const map = new Map<string, 'live' | 'party' | 'busy'>();
+    if (userIds.length === 0) return map;
+
+    const [hostOrCallRooms, guestEntries] = await Promise.all([
+      this.prisma.liveRoom.findMany({
+        where: {
+          status: 'LIVE',
+          OR: [
+            { hostId: { in: userIds } },
+            { privateCallUserId: { in: userIds } },
+          ],
+        },
+        select: { id: true, hostId: true, mode: true, privateCallUserId: true },
+      }),
+      this.prisma.multiGuestRequest.findMany({
+        where: {
+          userId: { in: userIds },
+          status: 'APPROVED',
+          kind: { in: ['MULTI', 'PK'] },
+        },
+        select: { userId: true, roomId: true },
+      }),
+    ]);
+
+    const guestRoomIds = [...new Set(guestEntries.map((g) => g.roomId))];
+    const guestRooms =
+      guestRoomIds.length > 0
+        ? await this.prisma.liveRoom.findMany({
+            where: { id: { in: guestRoomIds }, status: 'LIVE' },
+            select: { id: true, mode: true },
+          })
+        : [];
+    const guestRoomMode = new Map(guestRooms.map((r) => [r.id, r.mode]));
+
+    const assign = (uid: string, status: 'live' | 'party' | 'busy') => {
+      const rank = { busy: 3, party: 2, live: 1 } as const;
+      const cur = map.get(uid);
+      if (!cur || rank[status] > rank[cur]) {
+        map.set(uid, status);
+      }
+    };
+
+    for (const room of hostOrCallRooms) {
+      if (room.privateCallUserId) {
+        if (userIds.includes(room.hostId)) assign(room.hostId, 'busy');
+        if (userIds.includes(room.privateCallUserId)) {
+          assign(room.privateCallUserId, 'busy');
+        }
+      } else if (userIds.includes(room.hostId)) {
+        assign(room.hostId, room.mode === 'party' ? 'party' : 'live');
+      }
+    }
+
+    for (const g of guestEntries) {
+      const mode = guestRoomMode.get(g.roomId);
+      if (!mode) continue;
+      assign(g.userId, mode === 'party' ? 'party' : 'live');
+    }
+
+    return map;
   }
 }

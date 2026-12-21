@@ -1,5 +1,5 @@
 import { PrismaClient } from '@prisma/client';
-import { EconomyConstants } from '@core/constants/economy';
+import { EconomyConstants, splitHostAndAdminShare } from '@core/constants/economy';
 import { DEFAULT_GIFT_ITEMS } from '@core/constants/economy-catalog';
 import { ErrorCodes } from '@core/constants/error-codes';
 import { BadRequestError, ForbiddenError, NotFoundError } from '@core/errors/app-error';
@@ -9,17 +9,42 @@ import { runTxWithRetry } from '@core/utils/prisma-tx';
 import { assertNotBlocked } from '@core/utils/user-block';
 import { OBJECT_ID_REGEX } from '@core/validators/common.validator';
 import { CreateWithdrawInput, SendGiftInput } from '../../domain/entities/wallet.entity';
+import { creditAdminShare } from './admin-commission.helper';
 import { assertValidObjectId } from './prisma-wallet-topup.helper';
 
 export async function getGiftCatalogItems(prisma: PrismaClient, tab?: string) {
-  const existing = await prisma.giftCatalogItem.count();
-  if (existing === 0) {
+  const assetBackedCount = await prisma.giftCatalogItem.count({
+    where: {
+      isActive: true,
+      icon: { startsWith: 'assets/icons/gift_icon_gif/' },
+    },
+  });
+  if (assetBackedCount < DEFAULT_GIFT_ITEMS.length) {
+    // Retire legacy emoji seed gifts (keeping rows intact for historical GiftTransactions)
+    // and ensure all 28 asset-backed gifts are active.
+    await prisma.giftCatalogItem
+      .updateMany({
+        where: { NOT: { icon: { startsWith: 'assets/icons/gift_icon_gif/' } } },
+        data: { isActive: false },
+      })
+      .catch(() => undefined);
+
     for (const item of DEFAULT_GIFT_ITEMS) {
       await prisma.giftCatalogItem
         .upsert({
           where: { tab_name: { tab: item.tab, name: item.name } },
-          update: {},
-          create: item,
+          update: {
+            icon: item.icon,
+            price: item.price,
+            minLevel: item.minLevel,
+            levelBadge: 'levelBadge' in item ? (item.levelBadge ?? null) : null,
+            sortOrder: item.sortOrder,
+            isActive: true,
+          },
+          create: {
+            ...item,
+            isActive: true,
+          },
         })
         .catch(() => undefined);
     }
@@ -50,6 +75,30 @@ export async function executeSendGift(
 
   // Retries on write conflicts (fast repeated gifts hit the same wallets).
   const result = await runTxWithRetry(prisma, async (tx) => {
+    if (input.contextType === 'MEDIA_POST') {
+      const postId = assertValidObjectId(input.contextId ?? '', 'postId');
+      const post = await tx.mediaPost.findUnique({
+        where: { id: postId },
+        select: { authorId: true },
+      });
+      if (!post) throw new NotFoundError('Post not found');
+      if (post.authorId !== recipientId) {
+        throw new BadRequestError('The gift recipient must be the post author');
+      }
+    }
+
+    if (input.contextType === 'CHAT' && input.contextId) {
+      const conversationId = assertValidObjectId(input.contextId, 'conversationId');
+      const conversation = await tx.conversation.findFirst({
+        where: {
+          id: conversationId,
+          participantIds: { hasEvery: [senderId, recipientId] },
+        },
+        select: { id: true },
+      });
+      if (!conversation) throw new NotFoundError('Conversation not found');
+    }
+
     const [gift, sender, recipient] = await Promise.all([
       tx.giftCatalogItem.findUnique({ where: { id: giftId } }),
       tx.user.findUnique({
@@ -76,8 +125,11 @@ export async function executeSendGift(
       throw new BadRequestError('Insufficient diamond balance', ErrorCodes.INSUFFICIENT_BALANCE);
     }
 
-    // Receiver gets 40% of the diamonds as beans; the other 60% is the platform's.
-    const beansEarned = giftBeansFor(totalCoins);
+    // Receiver gets 50% of the diamonds as beans; the other 50% goes to admin.
+    const { hostBeans: beansEarned, adminShare } = splitHostAndAdminShare(
+      totalCoins,
+      EconomyConstants.GIFT_RECEIVER_SHARE_PERCENT,
+    );
 
     const updatedSenderWallet = await tx.wallet.update({
       where: { userId: senderId },
@@ -136,6 +188,13 @@ export async function executeSendGift(
       ],
     });
 
+    await creditAdminShare(
+      tx,
+      adminShare,
+      giftTx.id,
+      `Admin 50% share from ${gift.name} x${input.quantity}`,
+    );
+
     return {
       transactionId: giftTx.id,
       senderName: sender.name,
@@ -154,6 +213,12 @@ export async function executeSendGift(
       levelUp: false,
     };
   });
+
+  if (input.contextType === 'CHAT' || input.contextType === 'MEDIA_POST') {
+    realtimePublisher?.emitToUser(recipientId, SocketEvents.WALLET_BALANCE_UPDATED, {
+      beans: result.recipientBeans,
+    });
+  }
 
   if (
     input.contextType === 'LIVE_ROOM' &&

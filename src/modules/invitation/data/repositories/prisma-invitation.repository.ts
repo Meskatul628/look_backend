@@ -1,6 +1,7 @@
 import { PrismaClient } from '@prisma/client';
 import { EconomyConstants } from '@core/constants/economy';
 import { BadRequestError, NotFoundError } from '@core/errors/app-error';
+import { displayReferralCode } from '@core/utils/referral-code';
 import { OBJECT_ID_REGEX } from '@core/validators/common.validator';
 import { InvitationSummaryEntity } from '../../domain/entities/invitation.entity';
 import { IInvitationRepository } from '../../domain/repositories/invitation.repository';
@@ -32,8 +33,9 @@ export class PrismaInvitationRepository implements IInvitationRepository {
     const totalEarnedDiamonds = rewards.reduce((sum, r) => sum + r.bonusDiamonds, 0);
 
     return {
-      referralCode: user.referralCode,
-      bonusDiamonds: EconomyConstants.REFERRAL_BONUS_DIAMONDS,
+      referralCode: displayReferralCode(user.referralCode),
+      bonusDiamonds: EconomyConstants.REFERRER_BONUS_DIAMONDS,
+      newUserBonusDiamonds: EconomyConstants.NEW_USER_REFERRAL_BONUS_DIAMONDS,
       invitedCount: rewards.length,
       totalEarnedDiamonds,
     };

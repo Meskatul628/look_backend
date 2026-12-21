@@ -26,8 +26,8 @@ describe('Ranking combines gifts, completed top-ups, and approved/paid withdrawa
       },
       user: {
         findMany: vi.fn().mockResolvedValue([
-          { id: u1, name: 'Shakil', level: 2, avatarUrl: null },
-          { id: u2, name: 'Mrs', level: 4, avatarUrl: '/uploads/mrs.jpg' },
+          { id: u1, name: 'Shakil', level: 2, wallet: { diamonds: 2_001 }, avatarUrl: null },
+          { id: u2, name: 'Mrs', level: 4, wallet: { diamonds: 0 }, avatarUrl: '/uploads/mrs.jpg' },
         ]),
       },
     } as unknown as PrismaClient;
@@ -48,7 +48,7 @@ describe('Ranking combines gifts, completed top-ups, and approved/paid withdrawa
         rank: 2,
         userId: u2,
         name: 'Mrs',
-        level: 4,
+        level: 0,
         score: '7,500',
         avatarUrl: '/uploads/mrs.jpg',
       },

@@ -61,7 +61,7 @@ export class AgoraLiveTokenProvider implements ILiveTokenProvider {
       params.uid,
       rtcRole,
       ttl,
-      privilegeExpire,
+      ttl,
     );
 
     return {

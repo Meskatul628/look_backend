@@ -1,6 +1,8 @@
 import {
   AuthSessionResult,
   AuthTokensEntity,
+  GoogleLoginResult,
+  GoogleProfileInput,
   RegisterInput,
   RegisterResult,
 } from '../entities/auth.entity';
@@ -10,7 +12,7 @@ export interface IAuthRepository {
   verifySignUpOtp(phone: string, otp: string): Promise<AuthSessionResult>;
   resendSignUpOtp(phone: string): Promise<{ sent: boolean; retryAfter: number }>;
   loginWithEmail(email: string, password: string): Promise<AuthSessionResult>;
-  loginWithGoogle(idToken: string): Promise<AuthSessionResult>;
+  loginWithGoogle(idToken: string, profile?: GoogleProfileInput): Promise<GoogleLoginResult>;
   loginAsGuest(deviceId?: string): Promise<AuthSessionResult>;
   refreshTokens(refreshToken: string): Promise<AuthTokensEntity>;
   logout(userId: string, refreshToken: string): Promise<{ loggedOut: boolean }>;

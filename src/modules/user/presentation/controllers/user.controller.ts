@@ -109,4 +109,12 @@ export class UserController {
     );
     sendSuccess(res, data, 'Report submitted', 201);
   };
+
+  updateCallRate = async (req: Request, res: Response): Promise<void> => {
+    const data = await this.userService.updateCallRate(
+      req.user!.sub,
+      Number(req.body.callCoinsPerMinute),
+    );
+    sendSuccess(res, data, 'Call rate updated');
+  };
 }

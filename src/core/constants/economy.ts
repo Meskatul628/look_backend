@@ -1,6 +1,6 @@
-function giftShare(): number {
-  const n = Number(process.env.GIFT_RECEIVER_SHARE_PERCENT ?? 40);
-  return Number.isFinite(n) ? Math.min(100, Math.max(0, n)) : 40;
+function sharePercent(envKey: string, fallback = 50): number {
+  const n = Number(process.env[envKey] ?? fallback);
+  return Number.isFinite(n) ? Math.min(100, Math.max(0, n)) : fallback;
 }
 
 export const EconomyConstants = {
@@ -8,14 +8,23 @@ export const EconomyConstants = {
   BEANS_PER_TEN_BDT: 100,
   BDT_PER_HUNDRED_BEANS: 10,
   MIN_WITHDRAW_BEANS: 100,
-  /** Referral bonus from MyInvaitationPage */
-  REFERRAL_BONUS_DIAMONDS: 500,
+  REFERRER_BONUS_DIAMONDS: 10_000,
+  NEW_USER_REFERRAL_BONUS_DIAMONDS: 5_000,
   /** Host bean share per diamond gift spent (1:1 default, configurable) */
   GIFT_DIAMOND_TO_BEAN_RATIO: 1,
-  /**
-   * Gifts: share of the spent diamonds the receiver gets as beans, in percent.
-   * The rest (60% by default) is the platform's (admin) cut. Server-side only;
-   * override with GIFT_RECEIVER_SHARE_PERCENT.
-   */
-  GIFT_RECEIVER_SHARE_PERCENT: giftShare(),
+  /** Gifts: 50% to host (beans), 50% to admin. */
+  GIFT_RECEIVER_SHARE_PERCENT: sharePercent('GIFT_RECEIVER_SHARE_PERCENT', 50),
+  /** Calls: 50% to host (beans), 50% to admin. */
+  CALL_RECEIVER_SHARE_PERCENT: sharePercent('CALL_RECEIVER_SHARE_PERCENT', 50),
 } as const;
+
+/** Splits [totalDiamonds] into 50% host beans and 50% admin share. */
+export function splitHostAndAdminShare(
+  totalDiamonds: number,
+  hostPercent: number,
+): { hostBeans: number; adminShare: number } {
+  const totalBeans = totalDiamonds * EconomyConstants.GIFT_DIAMOND_TO_BEAN_RATIO;
+  const hostBeans = Math.floor((totalBeans * hostPercent) / 100);
+  const adminShare = Math.max(0, totalBeans - hostBeans);
+  return { hostBeans, adminShare };
+}

@@ -82,10 +82,16 @@ export class LiveController {
   };
 
   requestSingleCall = async (req: Request, res: Response): Promise<void> => {
+    const targetUserId =
+      typeof req.body?.targetUserId === 'string' && req.body.targetUserId.trim().length > 0
+        ? req.body.targetUserId.trim()
+        : undefined;
     const data = await this.liveService.requestMultiGuest(
       req.user!.sub,
       req.params.roomId,
       'SINGLE',
+      undefined,
+      targetUserId,
     );
     sendSuccess(res, data, 'Private call request sent', 201);
   };
@@ -144,5 +150,25 @@ export class LiveController {
   startPrivateCall = async (req: Request, res: Response): Promise<void> => {
     const data = await this.liveService.startPrivateCall(req.user!.sub, req.params.roomId);
     sendSuccess(res, data, 'Private call started', 201);
+  };
+
+  startRandomCall = async (req: Request, res: Response): Promise<void> => {
+    const data = await this.liveService.startRandomCall(req.user!.sub);
+    sendSuccess(res, data, 'Random call started', 201);
+  };
+
+  cancelRandomCall = async (req: Request, res: Response): Promise<void> => {
+    const data = await this.liveService.cancelRandomCall(req.user!.sub, req.params.sessionId);
+    sendSuccess(res, data);
+  };
+
+  declineRandomCall = async (req: Request, res: Response): Promise<void> => {
+    const data = await this.liveService.declineRandomCall(req.user!.sub, req.params.sessionId);
+    sendSuccess(res, data);
+  };
+
+  acceptRandomCall = async (req: Request, res: Response): Promise<void> => {
+    const data = await this.liveService.acceptRandomCall(req.user!.sub, req.params.sessionId);
+    sendSuccess(res, data, 'Random call accepted');
   };
 }

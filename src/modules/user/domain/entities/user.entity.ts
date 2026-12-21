@@ -19,6 +19,7 @@ export interface UserProfileEntity {
   likesCount: number;
   referralCode: string;
   role: string;
+  callCoinsPerMinute: number;
   diamonds: number;
   beans: number;
 }

@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
-import { OtpPurpose, Prisma, PrismaClient, User } from '@prisma/client';
+import { OtpPurpose, Prisma, PrismaClient, User, WalletCurrency, WalletTxType } from '@prisma/client';
+import { EconomyConstants } from '@core/constants/economy';
 import { ErrorCodes } from '@core/constants/error-codes';
 import { BadRequestError } from '@core/errors/app-error';
 import { IOtpSender } from '@core/interfaces/otp-sender';
@@ -10,6 +11,7 @@ import {
   generateReferralCode,
   sha256,
 } from '@core/utils/crypto';
+import { storedReferralCode } from '@core/utils/referral-code';
 import { AuthSessionResult } from '../../domain/entities/auth.entity';
 import { toAuthUserEntity } from '../mappers/auth.mapper';
 
@@ -18,6 +20,63 @@ const OTP_RESEND_COOLDOWN_MS = 30 * 1000;
 const MAX_OTP_ATTEMPTS = 5;
 
 export class PrismaAuthSupportHelper {
+  async resolveSignupReferrer(
+    db: Pick<Prisma.TransactionClient, 'user'>,
+    referralCode?: string,
+    signupUserId?: string,
+  ): Promise<string | null> {
+    const code = storedReferralCode(referralCode ?? '');
+    if (!code) return null;
+
+    const referrer = await db.user.findUnique({
+      where: { referralCode: code },
+      select: { id: true, isVerified: true, isGuest: true },
+    });
+    if (!referrer?.isVerified || referrer.isGuest || referrer.id === signupUserId) {
+      throw new BadRequestError('Invalid referral code.');
+    }
+    return referrer.id;
+  }
+
+  async rewardSignupReferral(tx: Prisma.TransactionClient, user: User): Promise<void> {
+    const referrerId = user.referredByUserId;
+    if (!user.isVerified || user.isGuest || !referrerId || referrerId === user.id) return;
+
+    const alreadyRewarded = await tx.referralLog.findUnique({
+      where: { referredUserId: user.id },
+      select: { id: true },
+    });
+    if (alreadyRewarded) return;
+
+    const referrerBonus = EconomyConstants.REFERRER_BONUS_DIAMONDS;
+    const newUserBonus = EconomyConstants.NEW_USER_REFERRAL_BONUS_DIAMONDS;
+    await tx.referralLog.create({
+      data: { referrerId, referredUserId: user.id, bonusDiamonds: referrerBonus },
+    });
+
+    for (const [userId, amount, referenceId, note] of [
+      [user.id, newUserBonus, referrerId, 'Sign-up referral bonus'],
+      [referrerId, referrerBonus, user.id, 'Friend sign-up referral bonus'],
+    ] as const) {
+      const wallet = await tx.wallet.upsert({
+        where: { userId },
+        update: { diamonds: { increment: amount } },
+        create: { userId, diamonds: amount, beans: 0 },
+      });
+      await tx.walletTransaction.create({
+        data: {
+          userId,
+          currency: WalletCurrency.DIAMONDS,
+          type: WalletTxType.REFERRAL_BONUS,
+          amount,
+          balanceAfter: wallet.diamonds,
+          referenceId,
+          note,
+        },
+      });
+    }
+  }
+
   constructor(
     private readonly prisma: PrismaClient,
     private readonly otpSender: IOtpSender,
@@ -56,7 +115,7 @@ export class PrismaAuthSupportHelper {
       const exists = await this.prisma.user.findUnique({ where: { referralCode: candidate } });
       if (!exists) return candidate;
     }
-    return `TUKI${Date.now().toString().slice(-5)}`;
+    throw new Error('Could not allocate a unique referral code.');
   }
 
   async issueSession(tx: Prisma.TransactionClient, user: User): Promise<AuthSessionResult> {

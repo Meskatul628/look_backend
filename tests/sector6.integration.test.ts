@@ -1,6 +1,8 @@
 import request from 'supertest';
 import { describe, expect, it, vi } from 'vitest';
 import { PrismaClient } from '@prisma/client';
+import { EconomyConstants } from '@core/constants/economy';
+import { SocketEvents } from '@core/socket/socket-events';
 import { IStorageProvider } from '@core/interfaces/storage-provider';
 import { signAccessToken } from '@core/utils/jwt';
 import { PrismaResellerRepository } from '@modules/reseller/data/repositories/prisma-reseller.repository';
@@ -140,69 +142,129 @@ describe('Sector 6 — Wallet, Top-Up, Gifts, Withdraw & Reseller Tests', () => 
     });
   });
 
-  it('sendGift debits sender diamonds, credits recipient beans, and records GiftTransaction', async () => {
-    const walletUpdate = vi.fn().mockResolvedValue({ diamonds: 646, beans: 0 });
-    const walletUpsert = vi.fn().mockResolvedValue({ diamonds: 0, beans: 354 });
-    const giftTxCreate = vi.fn().mockResolvedValue({ id: '6b0bc4a172aae9e26c3700d9' });
-    const walletTxCreateMany = vi.fn().mockResolvedValue({ count: 2 });
+  it.each(['LIVE_ROOM', 'CHAT', 'MEDIA_POST'] as const)(
+    'sendGift debits sender diamonds and credits the correct %s recipient',
+    async (contextType) => {
+      const walletUpdate = vi.fn().mockResolvedValue({ diamonds: 646, beans: 0 });
+      const beansEarned = Math.floor(354 * EconomyConstants.GIFT_RECEIVER_SHARE_PERCENT / 100);
+      const walletUpsert = vi.fn().mockResolvedValue({ diamonds: 0, beans: beansEarned });
+      const emitToUser = vi.fn();
+      const conversationId = '6b0bc4a172aae9e26c3700d1';
+      const postId = '6b0bc4a172aae9e26c3700d2';
+      const findConversation = vi.fn().mockResolvedValue({ id: conversationId });
+      const findPost = vi.fn().mockResolvedValue({ authorId: peerId });
+      const giftTxCreate = vi.fn().mockResolvedValue({ id: '6b0bc4a172aae9e26c3700d9' });
+      const walletTxCreateMany = vi.fn().mockResolvedValue({ count: 2 });
 
+      const mockPrisma = {
+        userBlock: { findFirst: vi.fn().mockResolvedValue(null) },
+        $transaction: vi.fn().mockImplementation(async (cb: (tx: unknown) => Promise<unknown>) =>
+          cb({
+            conversation: { findFirst: findConversation },
+            mediaPost: { findUnique: findPost },
+            giftCatalogItem: {
+              findUnique: vi.fn().mockResolvedValue({
+                id: giftId,
+                name: 'Lucky Kiss',
+                icon: '😘',
+                price: 177,
+                minLevel: 0,
+                isActive: true,
+              }),
+            },
+            user: {
+              findFirst: vi.fn().mockResolvedValue(null),
+              findUnique: vi
+                .fn()
+                .mockResolvedValueOnce({
+                  id: userId,
+                  level: 0,
+                  historicalTopup: 1000,
+                  historicalConsumption: 0,
+                  wallet: { diamonds: 1000, beans: 0 },
+                })
+                .mockResolvedValueOnce({ id: peerId }),
+              update: vi.fn().mockResolvedValue({ id: userId, level: 0 }),
+            },
+            levelRule: { findMany: vi.fn().mockResolvedValue([]) },
+            wallet: {
+              update: walletUpdate,
+              upsert: walletUpsert,
+            },
+            giftTransaction: { create: giftTxCreate },
+            walletTransaction: { createMany: walletTxCreateMany },
+          }),
+        ),
+      } as unknown as PrismaClient;
+
+      const repo = new PrismaWalletRepository(mockPrisma, {
+        emitToUser,
+        emitToUsers: vi.fn(),
+        broadcast: vi.fn(),
+      });
+      const res = (await repo.sendGift({
+        senderId: userId,
+        recipientId: peerId,
+        giftId,
+        quantity: 2,
+        contextType,
+        contextId: contextType === 'CHAT' ? conversationId
+          : contextType === 'MEDIA_POST' ? postId : undefined,
+      })) as { diamonds: number; recipientBeans: number; totalCoins: number };
+
+      expect(res.totalCoins).toBe(354);
+      expect(res.diamonds).toBe(646);
+      expect(walletUpsert).toHaveBeenCalledWith(
+        expect.objectContaining({ update: { beans: { increment: beansEarned } } }),
+      );
+      expect(res.recipientBeans).toBe(beansEarned);
+      expect(giftTxCreate).toHaveBeenCalledTimes(1);
+      expect(walletTxCreateMany).toHaveBeenCalledTimes(1);
+      if (contextType === 'CHAT') {
+        expect(findConversation).toHaveBeenCalledWith({
+          where: { id: conversationId, participantIds: { hasEvery: [userId, peerId] } },
+          select: { id: true },
+        });
+      }
+      if (contextType === 'MEDIA_POST') {
+        expect(findPost).toHaveBeenCalledWith({
+          where: { id: postId },
+          select: { authorId: true },
+        });
+      }
+      if (contextType !== 'LIVE_ROOM') {
+        expect(emitToUser).toHaveBeenCalledWith(
+          peerId, SocketEvents.WALLET_BALANCE_UPDATED, { beans: beansEarned },
+        );
+      }
+    },
+  );
+
+  it.each([
+    ['CHAT', 404],
+    ['MEDIA_POST', 400],
+  ] as const)('rejects a mismatched %s gift before changing wallets', async (contextType, statusCode) => {
+    const walletUpdate = vi.fn();
     const mockPrisma = {
       userBlock: { findFirst: vi.fn().mockResolvedValue(null) },
       $transaction: vi.fn().mockImplementation(async (cb: (tx: unknown) => Promise<unknown>) =>
         cb({
-          giftCatalogItem: {
-            findUnique: vi.fn().mockResolvedValue({
-              id: giftId,
-              name: 'Lucky Kiss',
-              icon: '😘',
-              price: 177,
-              minLevel: 0,
-              isActive: true,
-            }),
-          },
-          user: {
-            findUnique: vi
-              .fn()
-              .mockResolvedValueOnce({
-                id: userId,
-                level: 0,
-                historicalTopup: 1000,
-                historicalConsumption: 0,
-                wallet: { diamonds: 1000, beans: 0 },
-              })
-              .mockResolvedValueOnce({ id: peerId }),
-            update: vi.fn().mockResolvedValue({ id: userId, level: 0 }),
-          },
-          levelRule: { findMany: vi.fn().mockResolvedValue([]) },
-          wallet: {
-            update: walletUpdate,
-            upsert: walletUpsert,
-          },
-          giftTransaction: { create: giftTxCreate },
-          walletTransaction: { createMany: walletTxCreateMany },
+          conversation: { findFirst: vi.fn().mockResolvedValue(null) },
+          mediaPost: { findUnique: vi.fn().mockResolvedValue({ authorId: userId }) },
+          wallet: { update: walletUpdate },
         }),
       ),
     } as unknown as PrismaClient;
 
-    const repo = new PrismaWalletRepository(mockPrisma);
-    const res = (await repo.sendGift({
+    await expect(new PrismaWalletRepository(mockPrisma).sendGift({
       senderId: userId,
       recipientId: peerId,
       giftId,
-      quantity: 2,
-      contextType: 'LIVE_ROOM',
-      contextId: 'room-1',
-    })) as { diamonds: number; recipientBeans: number; totalCoins: number };
-
-    expect(res.totalCoins).toBe(354);
-    expect(res.diamonds).toBe(646);
-    // Receiver gets 40% of 354 diamonds as beans; 60% stays with the platform.
-    expect(walletUpsert).toHaveBeenCalledWith(
-      expect.objectContaining({ update: { beans: { increment: 141 } } }),
-    );
-    expect(res.recipientBeans).toBe(354);
-    expect(giftTxCreate).toHaveBeenCalledTimes(1);
-    expect(walletTxCreateMany).toHaveBeenCalledTimes(1);
+      quantity: 1,
+      contextType,
+      contextId: '6b0bc4a172aae9e26c3700d1',
+    })).rejects.toMatchObject({ statusCode });
+    expect(walletUpdate).not.toHaveBeenCalled();
   });
 
   it('createWithdrawRequest enforces minimum and computes BDT payout cleanly', async () => {

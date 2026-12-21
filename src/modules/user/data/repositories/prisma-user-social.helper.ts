@@ -1,3 +1,4 @@
+import { publicLevelWalletSelect, publicUserLevel } from '@core/utils/public-user-level';
 import { PrismaClient } from '@prisma/client';
 import { BadRequestError, ForbiddenError, NotFoundError } from '@core/errors/app-error';
 import { OBJECT_ID_REGEX } from '@core/validators/common.validator';
@@ -146,6 +147,7 @@ export class PrismaUserSocialHelper {
         avatarUrl: true,
         countryFlag: true,
         level: true,
+        wallet: publicLevelWalletSelect,
         isVip: true,
       },
     });
@@ -167,7 +169,7 @@ export class PrismaUserSocialHelper {
       name: u.name,
       avatarUrl: u.avatarUrl,
       countryFlag: u.countryFlag,
-      level: u.level,
+      level: publicUserLevel(u),
       isVip: u.isVip,
       isFollowing: viewerFollowingSet.has(u.id),
     }));

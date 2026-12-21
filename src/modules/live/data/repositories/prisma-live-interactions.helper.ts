@@ -1,9 +1,11 @@
+import { publicUserLevel } from '@core/utils/public-user-level';
 import crypto from 'node:crypto';
 import { LiveRoom, PkBattle, PrismaClient } from '@prisma/client';
-import { EconomyConstants } from '@core/constants/economy';
+import { EconomyConstants, splitHostAndAdminShare } from '@core/constants/economy';
 import { ErrorCodes } from '@core/constants/error-codes';
 import { BadRequestError, ForbiddenError, NotFoundError } from '@core/errors/app-error';
 import { OBJECT_ID_REGEX } from '@core/validators/common.validator';
+import { creditAdminShare } from '../../../wallet/data/repositories/admin-commission.helper';
 import { LiveGuestsState, LiveRoomEntity } from '../../domain/entities/live.entity';
 import { StartPrivateCallRecord } from '../../domain/repositories/live.repository';
 import { GuestChargeResult, chargeGuestMinute } from './prisma-live-billing.helper';
@@ -31,6 +33,8 @@ export function mapLiveRoom(
   options?: {
     hostName?: string;
     hostAvatar?: string | null;
+    hostLevel?: number;
+    hostBeans?: number;
     isFollowing?: boolean;
     pkBattle?: PkBattle | null;
   },
@@ -41,6 +45,8 @@ export function mapLiveRoom(
     hostAgoraUid: agoraUidFromUserId(room.hostId),
     hostName: options?.hostName,
     hostAvatar: options?.hostAvatar ?? null,
+    hostLevel: options?.hostLevel,
+    hostBeans: options?.hostBeans,
     channelName: room.channelName,
     title: room.title,
     mode: room.mode,
@@ -233,7 +239,9 @@ export async function listRoomGuests(
             id: true,
             name: true,
             avatarUrl: true,
+            countryFlag: true,
             level: true,
+            wallet: { select: { diamonds: true, beans: true } },
             callCoinsPerMinute: true,
           },
         })
@@ -249,11 +257,13 @@ export async function listRoomGuests(
       agoraUid: agoraUidFromUserId(r.userId),
       name: u?.name ?? 'User',
       avatarUrl: u?.avatarUrl ?? null,
-      level: u?.level ?? 0,
+      countryFlag: u?.countryFlag ?? null,
+      level: publicUserLevel(u),
       status: r.status,
       kind: r.kind ?? 'MULTI',
       seatIndex: r.seatIndex,
       callRate: u?.callCoinsPerMinute ?? null,
+      beans: u?.wallet?.beans ?? 0,
     };
   });
 
@@ -374,13 +384,26 @@ export async function approveRoomGuest(
   }
 
   if (isSingle) {
-    // Private call: only the host and this caller stay on camera.
+    const now = new Date();
+    // Private call: end any PK / group call and keep only the host and caller.
+    await prisma.pkBattle.updateMany({
+      where: { roomId: cleanRoomId, status: { in: ['ACTIVE', 'INVITED'] } },
+      data: { status: 'ENDED', endReason: 'private_call', endedAt: now },
+    });
     await prisma.multiGuestRequest.deleteMany({
-      where: { roomId: cleanRoomId, userId: { not: cleanTargetId } },
+      where: {
+        roomId: cleanRoomId,
+        userId: { not: cleanTargetId },
+      },
     });
     await prisma.liveRoom.update({
       where: { id: cleanRoomId },
-      data: { privateCallUserId: cleanTargetId },
+      data: {
+        privateCallUserId: cleanTargetId,
+        isPkActive: false,
+        pkMode: false,
+        activePkId: null,
+      },
     });
   }
 
@@ -393,7 +416,16 @@ export async function approveRoomGuest(
   return {
     ...(await listRoomGuests(prisma, cleanRoomId)),
     ...(charge ? { charge } : {}),
-    ...(isSingle ? { privateCall: { active: true, userId: cleanTargetId } } : {}),
+    ...(isSingle
+      ? {
+          privateCall: {
+            active: true,
+            userId: cleanTargetId,
+            isPk: false,
+            keepStage: false,
+          },
+        }
+      : {}),
   };
 }
 
@@ -447,7 +479,12 @@ export async function removeRoomGuest(
     });
     return {
       ...(await listRoomGuests(prisma, cleanRoomId)),
-      privateCall: { active: false, userId: cleanTargetId },
+      privateCall: {
+        active: false,
+        userId: cleanTargetId,
+        isPk: false,
+        keepStage: false,
+      },
     };
   }
 
@@ -503,7 +540,10 @@ export async function startRoomPrivateCall(
         data: { historicalConsumption: { increment: fee } },
       });
 
-      const beansEarned = fee * EconomyConstants.GIFT_DIAMOND_TO_BEAN_RATIO;
+      const { hostBeans: beansEarned, adminShare } = splitHostAndAdminShare(
+        fee,
+        EconomyConstants.CALL_RECEIVER_SHARE_PERCENT,
+      );
       const updatedHost = await tx.wallet.upsert({
         where: { userId: room.hostId },
         update: { beans: { increment: beansEarned } },
@@ -532,6 +572,13 @@ export async function startRoomPrivateCall(
           },
         ],
       });
+
+      await creditAdminShare(
+        tx,
+        adminShare,
+        callId,
+        `Admin 50% share from private call in room ${room.id}`,
+      );
     }
 
     return {

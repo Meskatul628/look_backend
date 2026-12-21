@@ -160,6 +160,17 @@ export const updateAdminUserWalletSchema = z
     },
   );
 
+export const grantAdminUserWalletBonusSchema = z
+  .object({
+    bonusId: z.string().uuid(),
+    diamondsDelta: z.number().int().min(0).max(1_000_000_000),
+    beansDelta: z.number().int().min(0).max(1_000_000_000),
+  })
+  .strict()
+  .refine(({ diamondsDelta, beansDelta }) => diamondsDelta > 0 || beansDelta > 0, {
+    message: 'Enter a positive amount of Diamonds or Beans',
+  });
+
 export const listAdminReportsQuerySchema = z.object({
   status: z.enum(['ALL', 'OPEN', 'REVIEWED', 'DISMISSED']).optional(),
   search: z.string().trim().max(100).optional(),

@@ -1,3 +1,5 @@
+export type PeerActivityStatus = 'live' | 'party' | 'busy' | 'active' | 'offline';
+
 export interface MessagePeerEntity {
   id: string;
   displayId: string;
@@ -5,6 +7,7 @@ export interface MessagePeerEntity {
   username: string;
   avatarUrl: string | null;
   isOnline: boolean;
+  activityStatus?: PeerActivityStatus;
   lastSeenAt: string | null;
   level: number;
   isVip: boolean;

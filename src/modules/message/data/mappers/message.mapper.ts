@@ -1,8 +1,10 @@
+import { publicLevelWalletSelect, publicUserLevel } from '@core/utils/public-user-level';
 import { Prisma } from '@prisma/client';
 import { BadRequestError } from '@core/errors/app-error';
 import {
   ChatMessageEntity,
   MessagePeerEntity,
+  PeerActivityStatus,
   ReplyPreviewEntity,
 } from '../../domain/entities/message.entity';
 
@@ -25,6 +27,7 @@ export const PEER_SELECT = {
   isOnline: true,
   lastSeenAt: true,
   level: true,
+  wallet: publicLevelWalletSelect,
   isVip: true,
 } as const;
 
@@ -37,19 +40,28 @@ export interface RawPeerUser {
   isOnline: boolean;
   lastSeenAt: Date | null;
   level: number;
+  wallet?: { diamonds: number } | null;
   isVip: boolean;
 }
 
-export function toPeerEntity(user: RawPeerUser, isOnlineOverride = false): MessagePeerEntity {
+export function toPeerEntity(
+  user: RawPeerUser,
+  isOnlineOverride = false,
+  liveActivity?: 'live' | 'party' | 'busy',
+): MessagePeerEntity {
+  const isOnline = isOnlineOverride || user.isOnline;
+  const activityStatus: PeerActivityStatus =
+    liveActivity ?? (isOnline ? 'active' : 'offline');
   return {
     id: user.id,
     displayId: user.displayId,
     name: user.name,
     username: user.username,
     avatarUrl: user.avatarUrl,
-    isOnline: isOnlineOverride || user.isOnline,
+    isOnline,
+    activityStatus,
     lastSeenAt: user.lastSeenAt ? user.lastSeenAt.toISOString() : null,
-    level: user.level,
+    level: publicUserLevel(user),
     isVip: user.isVip,
   };
 }

@@ -1,12 +1,14 @@
 import crypto from 'node:crypto';
 import { OtpPurpose, PrismaClient } from '@prisma/client';
-import { NotFoundError, UnauthorizedError } from '@core/errors/app-error';
+import { ConflictError, NotFoundError, UnauthorizedError } from '@core/errors/app-error';
 import { IGoogleTokenVerifier } from '@core/interfaces/google-token-verifier';
 import { assertAccountStanding } from '@core/middleware/auth.middleware';
 import { LoginBruteForceGuard, recordSecurityAudit } from '@core/security/security-audit';
 import { hashPassword, sha256 } from '@core/utils/crypto';
 import { signPasswordResetToken, verifyPasswordResetToken } from '@core/utils/jwt';
-import { AuthSessionResult } from '../../domain/entities/auth.entity';
+import { parseAdultDob } from '@core/utils/date';
+import { runTxWithRetry } from '@core/utils/prisma-tx';
+import { AuthSessionResult, GoogleLoginResult, GoogleProfileInput } from '../../domain/entities/auth.entity';
 import { PrismaAuthSupportHelper } from './prisma-auth-otp.helper';
 
 export class PrismaAuthOAuthResetHelper {
@@ -17,71 +19,75 @@ export class PrismaAuthOAuthResetHelper {
     private readonly bruteForceGuard: LoginBruteForceGuard,
   ) {}
 
-  async loginWithGoogle(idToken: string): Promise<AuthSessionResult> {
+  async loginWithGoogle(idToken: string, profile?: GoogleProfileInput): Promise<GoogleLoginResult> {
     const claims = await this.googleVerifier.verifyIdToken(idToken);
-    const existing = await this.prisma.user.findFirst({
-      where: { OR: [{ googleId: claims.googleId }, { email: claims.email }] },
-    });
-
     const now = new Date();
-    if (existing) {
-      if (existing.isBanned === true) {
-        recordSecurityAudit('ACCOUNT_BANNED', { userId: existing.id });
-        throw new UnauthorizedError('Your account has been permanently suspended.');
-      }
-      if (existing.suspendedUntil && existing.suspendedUntil > now) {
-        recordSecurityAudit('ACCOUNT_SUSPENDED', { userId: existing.id });
-        throw new UnauthorizedError(
-          `Your account is suspended until ${existing.suspendedUntil.toISOString()}.`,
-        );
-      }
-
-      return this.prisma.$transaction(async (tx) => {
-        const updated = await tx.user.update({
-          where: { id: existing.id },
-          data: {
-            googleId: existing.googleId ?? claims.googleId,
-            isVerified: true,
-            isGuest: false,
-            isOnline: true,
-            lastSeenAt: now,
-            ...(!existing.avatarUrl && claims.avatarUrl ? { avatarUrl: claims.avatarUrl } : {}),
-          },
-        });
-        const existingWallet = await tx.wallet.findUnique({ where: { userId: existing.id } });
-        if (!existingWallet) {
-          await tx.wallet.create({ data: { userId: existing.id, diamonds: 0, beans: 0 } });
+    return runTxWithRetry(this.prisma, async (tx) => {
+      const existing = await tx.user.findFirst({
+        where: { OR: [{ googleId: claims.googleId }, { email: claims.email }] },
+      });
+      if (existing) {
+        assertAccountStanding(existing, { userId: existing.id });
+        if (existing.googleId && existing.googleId !== claims.googleId) {
+          throw new UnauthorizedError('This account is linked to a different Google account.');
         }
-        recordSecurityAudit('LOGIN_SUCCESS', { userId: updated.id, provider: 'google' });
-        return this.otpHelper.issueSession(tx, updated);
-      });
-    }
+        if (!existing.googleId && !claims.email.endsWith('@gmail.com') && !claims.hostedDomain) {
+          throw new UnauthorizedError('Use your existing email sign-in for this account.');
+        }
+      }
 
-    const [displayId, username, referralCode] = await Promise.all([
-      this.otpHelper.generateUniqueDisplayId(),
-      this.otpHelper.generateUniqueUsername(claims.name),
-      this.otpHelper.generateUniqueReferralCode(),
-    ]);
+      const needsProfile = !existing?.phone || !existing.gender || !existing.dateOfBirth;
+      if (needsProfile && !profile) {
+        return { profileRequired: true, name: existing?.name ?? claims.name };
+      }
 
-    return this.prisma.$transaction(async (tx) => {
-      const created = await tx.user.create({
-        data: {
-          displayId,
-          name: claims.name,
-          username,
-          email: claims.email,
-          googleId: claims.googleId,
-          avatarUrl: claims.avatarUrl,
-          isGuest: false,
-          isVerified: true,
-          isOnline: true,
-          lastSeenAt: now,
-          referralCode,
-        },
-      });
-      await tx.wallet.create({ data: { userId: created.id, diamonds: 0, beans: 0 } });
-      recordSecurityAudit('LOGIN_SUCCESS', { userId: created.id, provider: 'google' });
-      return this.otpHelper.issueSession(tx, created);
+      let details = {};
+      if (needsProfile && profile) {
+        const dateOfBirth = parseAdultDob(profile.dateOfBirth);
+        const phone = profile.phone.trim();
+        const other = await tx.user.findFirst({
+          where: { phone, ...(existing ? { id: { not: existing.id } } : {}) },
+          select: { id: true },
+        });
+        if (other) throw new ConflictError('This phone number is already registered.');
+        details = {
+          name: profile.name,
+          phone,
+          country: profile.country,
+          countryFlag: profile.countryFlag || existing?.countryFlag || '🇧🇩',
+          gender: profile.gender,
+          dateOfBirth,
+        };
+      }
+
+      const login = {
+        googleId: claims.googleId,
+        isVerified: true,
+        isGuest: false,
+        isOnline: true,
+        lastSeenAt: now,
+        ...(!existing?.avatarUrl && claims.avatarUrl ? { avatarUrl: claims.avatarUrl } : {}),
+      };
+      let user;
+      if (existing) {
+        user = await tx.user.update({ where: { id: existing.id }, data: { ...details, ...login } });
+      } else {
+        const referredByUserId = await this.otpHelper.resolveSignupReferrer(tx, profile?.referralCode);
+        const [displayId, username, referralCode] = await Promise.all([
+          this.otpHelper.generateUniqueDisplayId(),
+          this.otpHelper.generateUniqueUsername(profile?.name ?? claims.name),
+          this.otpHelper.generateUniqueReferralCode(),
+        ]);
+        user = await tx.user.create({
+          data: { displayId, username, referralCode, referredByUserId, name: claims.name, email: claims.email, ...details, ...login },
+        });
+      }
+      if (!(await tx.wallet.findUnique({ where: { userId: user.id } }))) {
+        await tx.wallet.create({ data: { userId: user.id, diamonds: 0, beans: 0 } });
+      }
+      if (!existing) await this.otpHelper.rewardSignupReferral(tx, user);
+      recordSecurityAudit('LOGIN_SUCCESS', { userId: user.id, provider: 'google' });
+      return this.otpHelper.issueSession(tx, user);
     });
   }
 

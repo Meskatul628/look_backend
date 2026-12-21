@@ -1,4 +1,4 @@
-import { RegisterInput } from '../entities/auth.entity';
+import { GoogleProfileInput, RegisterInput } from '../entities/auth.entity';
 import { IAuthRepository } from '../repositories/auth.repository';
 
 export class AuthService {
@@ -20,8 +20,8 @@ export class AuthService {
     return this.authRepo.loginWithEmail(email, password);
   }
 
-  loginWithGoogle(idToken: string) {
-    return this.authRepo.loginWithGoogle(idToken);
+  loginWithGoogle(idToken: string, profile?: GoogleProfileInput) {
+    return this.authRepo.loginWithGoogle(idToken, profile);
   }
 
   loginAsGuest(deviceId?: string) {

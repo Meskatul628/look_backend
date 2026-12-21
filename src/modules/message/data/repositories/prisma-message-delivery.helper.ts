@@ -1,3 +1,4 @@
+import { publicLevelWalletSelect, publicUserLevel } from '@core/utils/public-user-level';
 import { Prisma, PrismaClient } from '@prisma/client';
 import { BadRequestError, ForbiddenError, NotFoundError } from '@core/errors/app-error';
 import { IPresenceTracker } from '@core/interfaces/presence-tracker';
@@ -31,7 +32,10 @@ export class PrismaMessageDeliveryHelper {
     if (!trimmedText) throw new BadRequestError('Message text cannot be empty');
 
     const [sender, peer, userBlock, messageBlock] = await Promise.all([
-      this.prisma.user.findUnique({ where: { id: userId }, select: { id: true, name: true } }),
+      this.prisma.user.findUnique({
+        where: { id: userId },
+        select: { id: true, name: true, avatarUrl: true, level: true, wallet: publicLevelWalletSelect },
+      }),
       this.prisma.user.findUnique({
         where: { id: peerId },
         select: { id: true, name: true, isOnline: true },
@@ -128,7 +132,12 @@ export class PrismaMessageDeliveryHelper {
     });
 
     const entity = toChatMessageEntity(created, peerId, options?.clientMessageId);
-    this.realtime.emitToUsers([peerId, userId], SocketEvents.CHAT_NEW_MESSAGE, entity);
+    this.realtime.emitToUsers([peerId, userId], SocketEvents.CHAT_NEW_MESSAGE, {
+      ...entity,
+      senderName: sender.name,
+      senderAvatar: sender.avatarUrl,
+      senderLevel: publicUserLevel(sender),
+    });
     return entity;
   }
 

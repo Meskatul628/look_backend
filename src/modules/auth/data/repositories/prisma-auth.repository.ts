@@ -1,11 +1,12 @@
-import { OtpPurpose, PrismaClient, User, WalletCurrency, WalletTxType } from '@prisma/client';
-import { EconomyConstants } from '@core/constants/economy';
+import { OtpPurpose, PrismaClient, User } from '@prisma/client';
 import {
+  AppError,
   BadRequestError,
   ConflictError,
   NotFoundError,
   UnauthorizedError,
 } from '@core/errors/app-error';
+import { ErrorCodes } from '@core/constants/error-codes';
 import { IGoogleTokenVerifier } from '@core/interfaces/google-token-verifier';
 import { IOtpSender } from '@core/interfaces/otp-sender';
 import { assertAccountStanding } from '@core/middleware/auth.middleware';
@@ -17,9 +18,12 @@ import {
 } from '@core/security/security-audit';
 import { hashPassword, sha256, verifyPassword } from '@core/utils/crypto';
 import { verifyRefreshToken } from '@core/utils/jwt';
+import { isRetryableTxError, runTxWithRetry } from '@core/utils/prisma-tx';
 import {
   AuthSessionResult,
   AuthTokensEntity,
+  GoogleLoginResult,
+  GoogleProfileInput,
   RegisterInput,
   RegisterResult,
 } from '../../domain/entities/auth.entity';
@@ -68,23 +72,18 @@ export class PrismaAuthRepository implements IAuthRepository {
       throw new ConflictError('Email and phone belong to different pending accounts.');
     }
 
-    let referredByUserId: string | null = null;
-    if (input.referralCode && input.referralCode.trim().length > 0) {
-      const refCode = input.referralCode.trim().toUpperCase();
-      const referrer = await this.prisma.user.findUnique({ where: { referralCode: refCode } });
-      if (!referrer) {
-        throw new BadRequestError('Invalid referral code.');
-      }
-      referredByUserId = referrer.id;
-    }
-
-    const passwordHash = await hashPassword(input.password);
     const pendingUser = existingMatches[0] ?? null;
+    const referredByUserId = await this.helper.resolveSignupReferrer(
+      this.prisma,
+      input.referralCode,
+      pendingUser?.id,
+    );
+    const passwordHash = await hashPassword(input.password);
 
     let savedUser: User;
     if (pendingUser) {
       savedUser = await this.prisma.user.update({
-        where: { id: pendingUser.id },
+        where: { id: pendingUser.id, isVerified: false },
         data: {
           name: input.name.trim(),
           email,
@@ -104,7 +103,7 @@ export class PrismaAuthRepository implements IAuthRepository {
         this.helper.generateUniqueReferralCode(),
       ]);
 
-      savedUser = await this.prisma.$transaction(async (tx) => {
+      savedUser = await runTxWithRetry(this.prisma, async (tx) => {
         const created = await tx.user.create({
           data: {
             displayId,
@@ -153,9 +152,20 @@ export class PrismaAuthRepository implements IAuthRepository {
       throw new NotFoundError('No pending account found for this phone number.');
     }
 
+    if (user.isVerified) {
+      throw new BadRequestError('Account is already verified. Please sign in.');
+    }
     const otpRecord = await this.helper.validateOtpCode(phone, OtpPurpose.SIGN_UP, otp);
 
-    return this.prisma.$transaction(async (tx) => {
+    return runTxWithRetry(this.prisma, async (tx) => {
+      const pending = await tx.user.findUnique({ where: { id: user.id } });
+      if (!pending || pending.phone !== phone) {
+        throw new NotFoundError('No pending account found for this phone number.');
+      }
+      if (pending.isVerified) {
+        throw new BadRequestError('Account is already verified. Please sign in.');
+      }
+
       await tx.otpCode.update({
         where: { id: otpRecord.id },
         data: { consumedAt: new Date() },
@@ -166,58 +176,16 @@ export class PrismaAuthRepository implements IAuthRepository {
         data: { isVerified: true, isOnline: true, lastSeenAt: new Date() },
       });
 
-      if (verifiedUser.referredByUserId) {
-        const alreadyRewarded = await tx.referralLog.findUnique({
-          where: { referredUserId: verifiedUser.id },
-        });
-
-        if (!alreadyRewarded) {
-          const bonus = EconomyConstants.REFERRAL_BONUS_DIAMONDS;
-          await tx.referralLog.create({
-            data: {
-              referrerId: verifiedUser.referredByUserId,
-              referredUserId: verifiedUser.id,
-              bonusDiamonds: bonus,
-            },
-          });
-
-          const newUserWallet = await tx.wallet.upsert({
-            where: { userId: verifiedUser.id },
-            update: { diamonds: { increment: bonus } },
-            create: { userId: verifiedUser.id, diamonds: bonus, beans: 0 },
-          });
-          await tx.walletTransaction.create({
-            data: {
-              userId: verifiedUser.id,
-              currency: WalletCurrency.DIAMONDS,
-              type: WalletTxType.REFERRAL_BONUS,
-              amount: bonus,
-              balanceAfter: newUserWallet.diamonds,
-              referenceId: verifiedUser.referredByUserId,
-              note: 'Sign-up referral bonus',
-            },
-          });
-
-          const referrerWallet = await tx.wallet.upsert({
-            where: { userId: verifiedUser.referredByUserId },
-            update: { diamonds: { increment: bonus } },
-            create: { userId: verifiedUser.referredByUserId, diamonds: bonus, beans: 0 },
-          });
-          await tx.walletTransaction.create({
-            data: {
-              userId: verifiedUser.referredByUserId,
-              currency: WalletCurrency.DIAMONDS,
-              type: WalletTxType.REFERRAL_BONUS,
-              amount: bonus,
-              balanceAfter: referrerWallet.diamonds,
-              referenceId: verifiedUser.id,
-              note: 'Friend sign-up referral bonus',
-            },
-          });
-        }
-      }
+      await this.helper.rewardSignupReferral(tx, verifiedUser);
 
       return this.helper.issueSession(tx, verifiedUser);
+    }).catch((error: unknown) => {
+      if (!isRetryableTxError(error)) throw error;
+      throw new AppError(
+        'Verification is temporarily busy. Please try again shortly.',
+        503,
+        ErrorCodes.DATABASE_UNAVAILABLE,
+      );
     });
   }
 
@@ -266,8 +234,8 @@ export class PrismaAuthRepository implements IAuthRepository {
     });
   }
 
-  loginWithGoogle(idToken: string): Promise<AuthSessionResult> {
-    return this.oauthResetHelper.loginWithGoogle(idToken);
+  loginWithGoogle(idToken: string, profile?: GoogleProfileInput): Promise<GoogleLoginResult> {
+    return this.oauthResetHelper.loginWithGoogle(idToken, profile);
   }
 
   loginAsGuest(deviceId?: string): Promise<AuthSessionResult> {

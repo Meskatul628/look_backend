@@ -47,4 +47,11 @@ export class UserService {
   reportUser(reporterId: string, targetUserId: string, reason: string, details?: string) {
     return this.userRepo.reportUser(reporterId, targetUserId, reason, details);
   }
+
+  updateCallRate(userId: string, callCoinsPerMinute: number) {
+    if (!this.userRepo.updateCallRate) {
+      throw new Error('Call rate update not supported');
+    }
+    return this.userRepo.updateCallRate(userId, callCoinsPerMinute);
+  }
 }

@@ -6,6 +6,8 @@ export interface LiveRoomEntity {
   hostAgoraUid?: number;
   hostName?: string;
   hostAvatar?: string | null;
+  hostLevel?: number;
+  hostBeans?: number;
   channelName: string;
   title: string | null;
   mode: 'live' | 'party';
@@ -23,6 +25,8 @@ export interface LiveRoomEntity {
   isPrivateCall?: boolean;
   privateCallUserId?: string | null;
   isFollowing?: boolean;
+  /** True when this user was not already counted as watching the room. */
+  newlyJoined?: boolean;
   pkBattle?: {
     id: string;
     hostAId: string;
@@ -43,6 +47,7 @@ export interface LiveGuestEntity {
   agoraUid: number;
   name: string;
   avatarUrl: string | null;
+  countryFlag?: string | null;
   level: number;
   status: string;
   /** "MULTI" (join the live) or "SINGLE" (private call). */
@@ -56,7 +61,7 @@ export interface LiveGuestsState {
   requests: LiveGuestEntity[];
   activeGuests: LiveGuestEntity[];
   /** Set when this change started or ended a private call. */
-  privateCall?: { active: boolean; userId: string };
+  privateCall?: { active: boolean; userId: string; isPk?: boolean; keepStage?: boolean };
   /** Beans each person on camera (host + guests) got from gifts in this live. */
   beans?: Record<string, number>;
   /** Guest seats in this room. */

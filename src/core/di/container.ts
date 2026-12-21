@@ -182,7 +182,12 @@ export function createContainer(overrides: ContainerOverrides = {}): AppContaine
   const userRepo = new PrismaUserRepository(db, storageProvider);
   const discoverRepo = new PrismaDiscoverRepository(db);
   const liveRepo = new PrismaLiveRepository(db);
-  const liveService = new LiveService(liveRepo, liveTokenProvider, realtimePublisher);
+  const liveService = new LiveService(
+    liveRepo,
+    liveTokenProvider,
+    realtimePublisher,
+    (id) => presenceTracker.isUserOnline(id),
+  );
   const livePkService = new LivePkService(
     new PrismaLivePkRepository(db),
     liveRepo,

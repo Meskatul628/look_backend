@@ -28,6 +28,7 @@ export const loginSchema = z.object({
 
 export const googleLoginSchema = z.object({
   idToken: z.string().min(10),
+  profile: registerSchema.omit({ email: true, password: true }).strict().optional(),
 });
 
 export const guestLoginSchema = z.object({

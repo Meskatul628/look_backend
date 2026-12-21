@@ -52,4 +52,5 @@ export interface IUserRepository {
     reason: string,
     details?: string,
   ): Promise<{ reportId: string; status: string }>;
+  updateCallRate?(userId: string, callCoinsPerMinute: number): Promise<{ callCoinsPerMinute: number }>;
 }

@@ -26,7 +26,7 @@ export class AuthController {
   };
 
   googleLogin = async (req: Request, res: Response): Promise<void> => {
-    const data = await this.authService.loginWithGoogle(req.body.idToken);
+    const data = await this.authService.loginWithGoogle(req.body.idToken, req.body.profile);
     sendSuccess(res, data, 'Google login successful');
   };
 

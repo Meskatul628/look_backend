@@ -159,6 +159,10 @@ export function createLiveRoutes(controller: LiveController, pk?: LivePkControll
     validateRequest({ params: roomParams }),
     asyncHandler(controller.startPrivateCall),
   );
+  router.post('/random-call/start', asyncHandler(controller.startRandomCall));
+  router.post('/random-call/:sessionId/cancel', asyncHandler(controller.cancelRandomCall));
+  router.post('/random-call/:sessionId/decline', asyncHandler(controller.declineRandomCall));
+  router.post('/random-call/:sessionId/accept', asyncHandler(controller.acceptRandomCall));
 
   return router;
 }

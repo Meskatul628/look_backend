@@ -1,3 +1,4 @@
+import { IStorageProvider } from '@core/interfaces/storage-provider';
 import request from 'supertest';
 import { describe, expect, it, vi } from 'vitest';
 import { PrismaClient } from '@prisma/client';
@@ -9,6 +10,7 @@ import { DEFAULT_LEVEL_RULES } from '@core/constants/economy-catalog';
 import { PrismaDiscoverRepository } from '@modules/discover/data/repositories/prisma-discover.repository';
 import { PrismaInvitationRepository } from '@modules/invitation/data/repositories/prisma-invitation.repository';
 import { PrismaRankingRepository } from '@modules/ranking/data/repositories/prisma-ranking.repository';
+import { PrismaUserRepository } from '@modules/user/data/repositories/prisma-user.repository';
 import { PrismaWalletRepository } from '@modules/wallet/data/repositories/prisma-wallet.repository';
 
 describe('Sector 5 — Discover, Ranking, My Level & Invitation Tests', () => {
@@ -123,8 +125,8 @@ describe('Sector 5 — Discover, Ranking, My Level & Invitation Tests', () => {
       { recipientId: viewerId, _sum: { beansEarned: 5_000 } },
     ]);
     const findMany = vi.fn().mockResolvedValue([
-      { id: viewerId, name: 'Runner Up', level: 4, avatarUrl: '/uploads/a.png' },
-      { id: hostId, name: 'Top Star', level: 10, avatarUrl: null },
+      { id: viewerId, name: 'Runner Up', level: 4, wallet: { diamonds: 2000 }, avatarUrl: '/uploads/a.png' },
+      { id: hostId, name: 'Top Star', level: 10, wallet: { diamonds: 2001 }, avatarUrl: null },
     ]);
     const mockPrisma = {
       giftTransaction: { groupBy },
@@ -140,7 +142,7 @@ describe('Sector 5 — Discover, Ranking, My Level & Invitation Tests', () => {
         rank: 2,
         userId: viewerId,
         name: 'Runner Up',
-        level: 4,
+        level: 0,
         score: '5,000',
         avatarUrl: '/uploads/a.png',
       },
@@ -203,6 +205,32 @@ describe('Sector 5 — Discover, Ranking, My Level & Invitation Tests', () => {
     expect(ranking[0]).toMatchObject({ userId: oid(20), score: '2,000' });
     expect(ranking[14]).toMatchObject({ userId: oid(34), score: '600' });
     expect(groupBy).toHaveBeenCalledTimes(2);
+  });
+
+  it('masks public profile level at 2000 diamonds and restores the earned level above it', async () => {
+    const user = {
+      id: hostId,
+      level: 2,
+      levelPoints: 0,
+      historicalTopup: 40_000,
+      wallet: { diamonds: 100_000, beans: 0 },
+    };
+    const mockPrisma = {
+      user: { findUnique: vi.fn(async () => user) },
+      userBlock: { findFirst: vi.fn().mockResolvedValue(null) },
+      userFollow: { findUnique: vi.fn().mockResolvedValue(null) },
+      mediaPost: { count: vi.fn().mockResolvedValue(0) },
+      levelRule: { findMany: vi.fn().mockResolvedValue([]) },
+    } as unknown as PrismaClient;
+    const profile = new PrismaUserRepository(mockPrisma, {} as IStorageProvider);
+    const wallet = new PrismaWalletRepository(mockPrisma);
+
+    await expect(profile.getPublicProfile(viewerId, hostId)).resolves.toMatchObject({ level: 2 });
+    user.wallet.diamonds = 2_000;
+    await expect(profile.getPublicProfile(viewerId, hostId)).resolves.toMatchObject({ level: 0 });
+    await expect(wallet.getMyLevelProgress(hostId)).resolves.toMatchObject({ level: 2, points: 0 });
+    user.wallet.diamonds = 2_001;
+    await expect(profile.getPublicProfile(viewerId, hostId)).resolves.toMatchObject({ level: 2 });
   });
 
   it('getMyLevelProgress calculates per-stage recharge progress starting from 0 at each level', async () => {
@@ -335,17 +363,18 @@ describe('Sector 5 — Discover, Ranking, My Level & Invitation Tests', () => {
         findUnique: vi.fn().mockResolvedValue({ id: viewerId, referralCode: 'TUKI9999' }),
       },
       referralLog: {
-        findMany: vi.fn().mockResolvedValue([{ bonusDiamonds: 500 }, { bonusDiamonds: 500 }]),
+        findMany: vi.fn().mockResolvedValue([{ bonusDiamonds: 500 }, { bonusDiamonds: 10_000 }]),
       },
     } as unknown as PrismaClient;
 
     const repo = new PrismaInvitationRepository(mockPrisma);
     const summary = await repo.getMyInvitation(viewerId);
     expect(summary).toEqual({
-      referralCode: 'TUKI9999',
-      bonusDiamonds: 500,
+      referralCode: 'LOOK9999',
+      bonusDiamonds: 10_000,
+      newUserBonusDiamonds: 5_000,
       invitedCount: 2,
-      totalEarnedDiamonds: 1000,
+      totalEarnedDiamonds: 10_500,
     });
   });
 

@@ -1,3 +1,4 @@
+import { Prisma } from '@prisma/client';
 import { describe, expect, it, vi } from 'vitest';
 import { MockLiveTokenProvider } from '@core/providers/mock-token.provider';
 import { SocketEvents } from '@core/socket/socket-events';
@@ -679,13 +680,13 @@ describe('Lives whose host disconnected', () => {
 });
 
 describe('Live viewers', () => {
-  it('counts each person once and never counts the host', async () => {
+  it('announces concurrent joins once and allows a new announcement after leaving', async () => {
     const { PrismaLiveRepository } =
       await import('@modules/live/data/repositories/prisma-live.repository');
     const viewers = new Set<string>();
     const prisma = {
       liveRoom: {
-        findUnique: vi.fn().mockResolvedValue({ id: roomId, hostId, status: 'LIVE' }),
+        findUnique: vi.fn().mockResolvedValue({ id: roomId, hostId, status: 'LIVE', channelName: 'c' }),
         update: vi.fn(async ({ data }) => ({
           id: roomId,
           hostId,
@@ -704,22 +705,43 @@ describe('Live viewers', () => {
         })),
       },
       liveViewer: {
-        upsert: vi.fn(async ({ create }) => viewers.add(create.userId)),
+        findUnique: vi.fn(async ({ where }) =>
+          viewers.has(where.roomId_userId.userId) ? { id: 'viewer' } : null,
+        ),
+        create: vi.fn(async ({ data }) => {
+          if (viewers.has(data.userId)) {
+            throw new Prisma.PrismaClientKnownRequestError('Duplicate viewer', {
+              code: 'P2002', clientVersion: 'test',
+            });
+          }
+          viewers.add(data.userId);
+        }),
         deleteMany: vi.fn(async ({ where }) => viewers.delete(where.userId)),
         count: vi.fn(async () => viewers.size),
       },
       user: { findUnique: vi.fn().mockResolvedValue({ id: hostId, name: 'H', avatarUrl: null }) },
       userFollow: { findFirst: vi.fn().mockResolvedValue(null) },
+      wallet: { findUnique: vi.fn().mockResolvedValue(null) },
     } as unknown as ConstructorParameters<typeof PrismaLiveRepository>[0];
     const repo = new PrismaLiveRepository(prisma);
 
-    await repo.joinRoom(viewerId, roomId);
+    const concurrent = await Promise.all([
+      repo.joinRoom(viewerId, roomId),
+      repo.joinRoom(viewerId, roomId),
+    ]);
+    expect(prisma.liveViewer.create).toHaveBeenCalledTimes(2);
+    expect(concurrent.filter((join) => join.newlyJoined)).toHaveLength(1);
+    expect(concurrent.map((join) => join.viewerCount)).toEqual([1, 1]);
     const again = await repo.joinRoom(viewerId, roomId);
     expect(again.viewerCount).toBe(1);
+    expect(again.newlyJoined).toBe(false);
     const host = await repo.joinRoom(hostId, roomId);
     expect(host.viewerCount).toBe(1);
+    expect(host.newlyJoined).toBe(false);
     const left = await repo.leaveRoom(viewerId, roomId);
     expect(left.viewerCount).toBe(0);
+    const rejoined = await repo.joinRoom(viewerId, roomId);
+    expect(rejoined.newlyJoined).toBe(true);
   });
 });
 

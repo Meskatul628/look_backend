@@ -241,7 +241,11 @@ export class AdminController {
       req.user!.sub,
       req.body,
     );
-    sendSuccess(res, updated, 'User wallet balance updated');
+    sendSuccess(
+      res,
+      updated,
+      req.body.bonusId ? 'Wallet bonus sent' : 'User wallet balance updated',
+    );
   };
 
   listReports = async (req: Request, res: Response): Promise<void> => {

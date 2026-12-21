@@ -36,10 +36,13 @@ describe('Sector 4 — Auth Google/Guest, Profile, Follow, Block/Report & Suppor
     };
 
     const tx = {
-      user: { create: vi.fn().mockResolvedValue(createdUser) },
+      user: {
+        findFirst: vi.fn().mockResolvedValue(null),
+        create: vi.fn().mockResolvedValue(createdUser),
+      },
       wallet: {
         create: vi.fn().mockResolvedValue({ diamonds: 0, beans: 0 }),
-        findUnique: vi.fn().mockResolvedValue({ diamonds: 0, beans: 0 }),
+        findUnique: vi.fn().mockResolvedValueOnce(null).mockResolvedValue({ diamonds: 0, beans: 0 }),
       },
       refreshToken: { create: vi.fn().mockResolvedValue({}) },
     };
@@ -61,7 +64,22 @@ describe('Sector 4 — Auth Google/Guest, Profile, Follow, Block/Report & Suppor
       }),
     });
 
-    const session = await repo.loginWithGoogle('fake-google-id-token-1234');
+    const token = 'fake-google-id-token-1234';
+    await expect(repo.loginWithGoogle(token)).resolves.toEqual({
+      profileRequired: true,
+      name: 'Google User',
+    });
+    expect(tx.user.create).not.toHaveBeenCalled();
+    expect(tx.refreshToken.create).not.toHaveBeenCalled();
+
+    const session = await repo.loginWithGoogle(token, {
+      name: 'Google User',
+      phone: '+8801712345678',
+      country: 'Bangladesh',
+      gender: 'Other',
+      dateOfBirth: '01/01/1995',
+    });
+    if (!('accessToken' in session)) throw new Error('Expected completed Google session');
     expect(session.accessToken).toBeTruthy();
     expect(session.user.email).toBe('guser@gmail.com');
     expect(tx.wallet.create).toHaveBeenCalledTimes(1);

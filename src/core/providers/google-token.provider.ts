@@ -4,6 +4,7 @@ import { GoogleUserClaims, IGoogleTokenVerifier } from '../interfaces/google-tok
 
 interface GoogleTokenInfoResponse {
   sub?: string;
+  hd?: string;
   aud?: string;
   email?: string;
   email_verified?: string | boolean;
@@ -16,10 +17,11 @@ interface GoogleTokenInfoResponse {
  */
 export class GoogleTokenInfoProvider implements IGoogleTokenVerifier {
   async verifyIdToken(idToken: string): Promise<GoogleUserClaims> {
+    if (!env.GOOGLE_CLIENT_ID) throw new UnauthorizedError('Google Sign-In is not configured.');
     const url = `https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(idToken)}`;
     let res: Response;
     try {
-      res = await fetch(url);
+      res = await fetch(url, { signal: AbortSignal.timeout(5000) });
     } catch {
       throw new UnauthorizedError('Unable to verify Google token right now.');
     }
@@ -40,6 +42,7 @@ export class GoogleTokenInfoProvider implements IGoogleTokenVerifier {
 
     return {
       googleId: payload.sub,
+      hostedDomain: payload.hd,
       email: payload.email.trim().toLowerCase(),
       name: payload.name?.trim() || payload.email.split('@')[0] || 'Tuki User',
       avatarUrl: payload.picture?.trim() || null,

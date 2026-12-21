@@ -100,3 +100,16 @@ model TopUpPaymentConfig {
   isEnabled     Boolean       @default(true)
   updatedAt     DateTime      @updatedAt
 }
+
+model WalletBonus {
+  id        String    @id @map("_id")
+  userId    String    @db.ObjectId
+  adminId   String    @db.ObjectId
+  diamonds  Int
+  beans     Int
+  createdAt DateTime  @default(now())
+  readAt    DateTime?
+
+  @@index([userId, createdAt, id])
+  @@index([userId, readAt])
+}

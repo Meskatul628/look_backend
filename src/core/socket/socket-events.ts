@@ -38,4 +38,12 @@ export const SocketEvents = {
   LIVE_ROOMS_UPDATED: 'live:rooms_updated',
   LIVE_GUEST_BILLING: 'live:guest_billing',
   LIVE_PRIVATE_CALL: 'live:private_call',
+  LIVE_PRIVATE_CALL_DETACHED: 'live:private_call_detached',
+  LIVE_COHOST_CALL_UPDATE: 'live:cohost_call_update',
+  LIVE_COHOST_CALL_ACCEPTED: 'live:cohost_call_accepted',
+  LIVE_COHOST_COMING_SOON: 'live:cohost_coming_soon',
+  LIVE_RANDOM_CALL_INCOMING: 'live:random_call_incoming',
+  LIVE_RANDOM_CALL_STATUS: 'live:random_call_status',
+  LIVE_RANDOM_CALL_ACCEPTED: 'live:random_call_accepted',
+  LIVE_RANDOM_CALL_ENDED: 'live:random_call_ended',
 } as const;
