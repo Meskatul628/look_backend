@@ -174,8 +174,17 @@ export async function requestRoomMultiGuest(
   if (room.privateCallUserId) {
     throw new BadRequestError('The host is in a private call right now');
   }
-  if (kind === 'MULTI' && (room.isPkActive || room.pkMode === true)) {
-    throw new BadRequestError('A PK battle is running. Try again after it ends.');
+  if (kind === 'MULTI') {
+    if (room.isPkActive || room.pkMode === true) {
+      throw new BadRequestError('A PK battle is running. Try again after it ends.');
+    }
+    const requester = await prisma.user.findUnique({
+      where: { id: cleanUserId },
+      select: { level: true },
+    });
+    if ((requester?.level ?? 0) < 6) {
+      throw new BadRequestError('Level 6 or above is required to join or request Multi Call / Party.');
+    }
   }
   // Only a private call is paid; joining Live Now as a guest is free.
   const rate = kind === 'SINGLE' ? Math.max(0, room.coinsPerMinute) : 0;

@@ -1,4 +1,5 @@
 import { execSync } from 'node:child_process';
+import fs from 'node:fs';
 import path from 'node:path';
 import compression from 'compression';
 import cors from 'cors';
@@ -120,6 +121,65 @@ export function createApp(container: AppContainer = createContainer()): Express 
       version: 'v1',
       liveProvider: env.LIVE_PROVIDER,
     });
+  });
+
+  const releaseMetaPath = path.resolve(env.UPLOAD_DIR, 'releases', 'app-version.json');
+  apiRouter.get('/app/version', (_req, res) => {
+    try {
+      if (fs.existsSync(releaseMetaPath)) {
+        const parsed = JSON.parse(fs.readFileSync(releaseMetaPath, 'utf8'));
+        sendSuccess(res, parsed);
+        return;
+      }
+    } catch {
+      // Fallback to default below if file is unreadable
+    }
+    sendSuccess(res, {
+      buildNumber: 1,
+      versionName: '1.0.0',
+      downloadUrl: '',
+      releaseNotes: '',
+      forceUpdate: false,
+    });
+  });
+
+  apiRouter.post('/app/version', (req, res) => {
+    const token = req.header('x-deploy-token')?.trim();
+    const expected = process.env.APP_DEPLOY_TOKEN?.trim() || 'look_app_deploy_2026';
+    if (!token || token !== expected) {
+      res.status(401).json({ success: false, message: 'Unauthorized deploy token' });
+      return;
+    }
+    const buildNumber = Number(req.body?.buildNumber ?? 1);
+    const versionName = String(req.body?.versionName ?? '1.0.0').trim();
+    const downloadUrl = String(req.body?.downloadUrl ?? '').trim();
+    const releaseNotes = String(req.body?.releaseNotes ?? '').trim();
+    const forceUpdate = Boolean(req.body?.forceUpdate ?? false);
+    if (!Number.isFinite(buildNumber) || buildNumber < 1 || !downloadUrl) {
+      res.status(400).json({ success: false, message: 'buildNumber and downloadUrl are required' });
+      return;
+    }
+    const payload = {
+      buildNumber: Math.floor(buildNumber),
+      versionName: versionName || '1.0.0',
+      downloadUrl,
+      releaseNotes,
+      forceUpdate,
+      updatedAt: new Date().toISOString(),
+    };
+    fs.mkdirSync(path.dirname(releaseMetaPath), { recursive: true });
+    fs.writeFileSync(releaseMetaPath, JSON.stringify(payload, null, 2), 'utf8');
+    sendSuccess(res, payload, 'App version updated');
+  });
+
+  const releaseApkPath = path.resolve(env.UPLOAD_DIR, 'releases', 'look-arm64-v8a-release.apk');
+  apiRouter.get('/app/download', (_req, res) => {
+    if (!fs.existsSync(releaseApkPath)) {
+      res.status(404).json({ success: false, message: 'APK build not uploaded yet' });
+      return;
+    }
+    res.setHeader('Content-Type', 'application/vnd.android.package-archive');
+    res.download(releaseApkPath, 'Look-Live-Stream.apk');
   });
 
   // Mount all Clean Architecture feature module routes using injected container

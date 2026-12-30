@@ -94,12 +94,16 @@ export class PrismaLiveRepository implements ILiveRepository {
         id: true,
         name: true,
         role: true,
+        level: true,
         avatarUrl: true,
         countryFlag: true,
         callCoinsPerMinute: true,
       },
     });
     if (!host) throw new NotFoundError('Host user not found');
+    if (mode === 'party' && (host.level ?? 0) < 6) {
+      throw new BadRequestError('Level 6 or above is required to start a Multi-Guest Party');
+    }
 
     // Automatically promote regular USER to HOST when starting Live Now or Party.
     // A rate chosen for this live also becomes the host's default.
